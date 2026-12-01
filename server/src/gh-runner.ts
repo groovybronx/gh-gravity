@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { statSync } from "node:fs";
 
 export type GhErrorCode =
   | "GH_NOT_INSTALLED"
@@ -167,12 +168,39 @@ export function classifyCommandError(
   );
 }
 
+function validateWorkingDirectory(cwd?: string): void {
+  if (cwd === undefined) {
+    return;
+  }
+  try {
+    const stats = statSync(cwd);
+    if (!stats.isDirectory()) {
+      throw new GhRunnerError(
+        "VALIDATION_ERROR",
+        `Working directory '${cwd}' is not a directory.`,
+        "Provide a valid directory path for 'cwd'.",
+      );
+    }
+  } catch (err) {
+    if (err instanceof GhRunnerError) {
+      throw err;
+    }
+    const message = err instanceof Error ? err.message : String(err);
+    throw new GhRunnerError(
+      "VALIDATION_ERROR",
+      `Working directory '${cwd}' is invalid or inaccessible: ${message}`,
+      "Verify that the 'cwd' path exists and is accessible.",
+    );
+  }
+}
+
 function executeBinary(
   binary: "gh" | "git",
   args: readonly string[],
   options: RunOptions,
   defaultMaxBytes: number,
 ): Promise<CommandResult<Buffer>> {
+  validateWorkingDirectory(options.cwd);
   const timeoutMs = options.timeoutMs ?? getDefaultTimeoutMs();
   const maxBytes = options.maxOutputBytes ?? defaultMaxBytes;
 
@@ -190,25 +218,41 @@ function executeBinary(
     let stderrLength = 0;
     let settled = false;
     let timedOut = false;
+    let exited = false;
+    let killTimer: NodeJS.Timeout | undefined;
+
+    const clearTimers = (): void => {
+      clearTimeout(timer);
+      if (killTimer) {
+        clearTimeout(killTimer);
+        killTimer = undefined;
+      }
+    };
 
     const finishReject = (err: GhRunnerError): void => {
       if (settled) {
         return;
       }
       settled = true;
-      clearTimeout(timer);
+      clearTimers();
       reject(err);
     };
 
     const timer = setTimeout(() => {
       timedOut = true;
       child.kill("SIGTERM");
-      setTimeout(() => {
-        if (!child.killed) {
+      killTimer = setTimeout(() => {
+        // child.killed only means SIGTERM was sent, not that the process exited.
+        if (!exited) {
           child.kill("SIGKILL");
         }
-      }, 1_500).unref();
+      }, 1_500);
+      killTimer.unref();
     }, timeoutMs);
+
+    child.on("exit", () => {
+      exited = true;
+    });
 
     child.stdout.on("data", (chunk: Buffer) => {
       stdoutLength += chunk.length;
@@ -258,11 +302,12 @@ function executeBinary(
     });
 
     child.on("close", (code) => {
+      exited = true;
       if (settled) {
         return;
       }
       settled = true;
-      clearTimeout(timer);
+      clearTimers();
 
       const stderrText = Buffer.concat(stderrChunks).toString("utf8");
       if (timedOut) {

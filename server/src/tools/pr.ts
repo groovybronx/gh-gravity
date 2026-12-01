@@ -6,7 +6,11 @@ import {
   GhRunnerError,
   runGhJson,
 } from "../gh-runner.js";
-import { appendRepoFlag, withToolBoundary } from "../mcp-utils.js";
+import {
+  appendRepoFlag,
+  assertSafeCliArg,
+  withToolBoundary,
+} from "../mcp-utils.js";
 import { parseOwnerRepoFromUrl, resolveRepo } from "../repo-resolver.js";
 
 export const DEFAULT_DIFF_EXCLUDES: readonly string[] = [
@@ -618,7 +622,7 @@ export async function inspectPr(
 
   const viewArgs = ["pr", "view"];
   if (input.pr) {
-    viewArgs.push(input.pr);
+    viewArgs.push(assertSafeCliArg(input.pr, "pr"));
   }
   appendRepoFlag(viewArgs, input.repo);
   viewArgs.push(
@@ -790,7 +794,7 @@ export async function getPrDiff(
   if (input.mode === "summary") {
     const args = ["pr", "view"];
     if (input.pr) {
-      args.push(input.pr);
+      args.push(assertSafeCliArg(input.pr, "pr"));
     }
     appendRepoFlag(args, input.repo);
     args.push("--json", "number,url,additions,deletions,changedFiles,files");
@@ -822,7 +826,7 @@ export async function getPrDiff(
 
   const diffArgs = ["pr", "diff"];
   if (input.pr) {
-    diffArgs.push(input.pr);
+    diffArgs.push(assertSafeCliArg(input.pr, "pr"));
   }
   appendRepoFlag(diffArgs, input.repo);
   diffArgs.push("--color", "never");
@@ -892,7 +896,7 @@ export async function executePrReviewAction(
 
     const viewArgs = ["pr", "view"];
     if (input.pr) {
-      viewArgs.push(input.pr);
+      viewArgs.push(assertSafeCliArg(input.pr, "pr"));
     }
     appendRepoFlag(viewArgs, input.repo);
     viewArgs.push("--json", "number,url,headRefOid");
@@ -1061,7 +1065,7 @@ export async function executePrReviewAction(
 
   const reviewArgs = ["pr", "review"];
   if (input.pr) {
-    reviewArgs.push(input.pr);
+    reviewArgs.push(assertSafeCliArg(input.pr, "pr"));
   }
   appendRepoFlag(reviewArgs, input.repo);
 
@@ -1133,7 +1137,7 @@ export async function writePullRequest(
   if (input.action === "close") {
     const args = ["pr", "close"];
     if (input.pr) {
-      args.push(input.pr);
+      args.push(assertSafeCliArg(input.pr, "pr"));
     }
     appendRepoFlag(args, input.repo);
     if (input.deleteBranch) {
@@ -1152,7 +1156,7 @@ export async function writePullRequest(
   if (input.action === "reopen") {
     const args = ["pr", "reopen"];
     if (input.pr) {
-      args.push(input.pr);
+      args.push(assertSafeCliArg(input.pr, "pr"));
     }
     appendRepoFlag(args, input.repo);
     if (input.body?.trim()) {
@@ -1168,7 +1172,7 @@ export async function writePullRequest(
   if (input.action === "ready" || input.action === "convert_to_draft") {
     const args = ["pr", "ready"];
     if (input.pr) {
-      args.push(input.pr);
+      args.push(assertSafeCliArg(input.pr, "pr"));
     }
     appendRepoFlag(args, input.repo);
     if (input.action === "convert_to_draft") {
@@ -1188,7 +1192,7 @@ export async function writePullRequest(
   if (input.action === "merge") {
     const args = ["pr", "merge"];
     if (input.pr) {
-      args.push(input.pr);
+      args.push(assertSafeCliArg(input.pr, "pr"));
     }
     appendRepoFlag(args, input.repo);
     const mergeMethod = input.mergeMethod ?? "merge";
@@ -1223,7 +1227,7 @@ export async function writePullRequest(
 
   const args = ["pr", "edit"];
   if (input.pr) {
-    args.push(input.pr);
+    args.push(assertSafeCliArg(input.pr, "pr"));
   }
   appendRepoFlag(args, input.repo);
   if (input.title) {

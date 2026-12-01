@@ -3,7 +3,104 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ENV_ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=.*$/;
-const WRAPPER_COMMANDS = new Set(["env", "command", "nohup", "time", "sudo"]);
+const WRAPPER_VALUE_FLAGS = new Map([
+  ["env", new Set(["-u", "--unset", "-C", "--chdir", "-S", "--split-string"])],
+  [
+    "sudo",
+    new Set([
+      "-u",
+      "--user",
+      "-g",
+      "--group",
+      "-C",
+      "--close-from",
+      "-h",
+      "--host",
+      "-p",
+      "--prompt",
+      "-r",
+      "--role",
+      "-t",
+      "--type",
+      "-U",
+      "--other-user",
+    ]),
+  ],
+  ["nice", new Set(["-n", "--adjustment"])],
+  ["timeout", new Set(["-k", "--kill-after", "-s", "--signal"])],
+  [
+    "xargs",
+    new Set([
+      "-a",
+      "--arg-file",
+      "-d",
+      "--delimiter",
+      "-E",
+      "-I",
+      "-L",
+      "-n",
+      "--max-args",
+      "-P",
+      "--max-procs",
+      "-s",
+      "--max-chars",
+    ]),
+  ],
+]);
+const WRAPPER_COMMANDS = new Set([
+  "env",
+  "command",
+  "nohup",
+  "time",
+  "sudo",
+  "nice",
+  "timeout",
+  "xargs",
+]);
+const SHELL_COMMANDS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
+
+// Flags in `gh` that consume the following token as their argument value when not using `=`.
+const GH_VALUE_FLAGS = new Set([
+  "-R",
+  "--repo",
+  "--hostname",
+  "-X",
+  "--method",
+  "-H",
+  "--header",
+  "-f",
+  "--field",
+  "-F",
+  "--raw-field",
+  "--input",
+  "-q",
+  "--jq",
+  "-t",
+  "--template",
+  "-b",
+  "--body",
+  "--body-file",
+  "-T",
+  "--title",
+  "-B",
+  "--base",
+  "--head",
+  "-l",
+  "--label",
+  "-a",
+  "--assignee",
+  "-r",
+  "--reviewer",
+  "-j",
+  "--json",
+  "-s",
+  "--state",
+  "-L",
+  "--limit",
+  "-c",
+  "--comment",
+  "--ref",
+]);
 
 /**
  * Tokenizes a shell command line into segments split by unquoted command separators
@@ -99,18 +196,74 @@ export function splitShellSegments(commandLine) {
   return segments;
 }
 
-function extractGhSubtokens(segment) {
+function unwrapCommandSegment(segment) {
   let idx = 0;
   while (idx < segment.length) {
     const tok = segment[idx];
-    if (ENV_ASSIGNMENT_RE.test(tok) || WRAPPER_COMMANDS.has(tok)) {
+    if (ENV_ASSIGNMENT_RE.test(tok)) {
       idx += 1;
       continue;
     }
-    break;
+    const base = tok.split("/").pop();
+    if (!WRAPPER_COMMANDS.has(base)) {
+      break;
+    }
+    idx += 1;
+    const valueFlags = WRAPPER_VALUE_FLAGS.get(base);
+    while (idx < segment.length) {
+      const arg = segment[idx];
+      if (arg === "--") {
+        idx += 1;
+        break;
+      }
+      if (arg.startsWith("-")) {
+        idx += 1;
+        if (
+          valueFlags?.has(arg) &&
+          !arg.includes("=") &&
+          idx < segment.length
+        ) {
+          idx += 1;
+        }
+        continue;
+      }
+      // `timeout` takes a positional duration (e.g. `10` or `5s`) before the command.
+      if (base === "timeout" && /^\d+(?:\.\d+)?[smhd]?$/.test(arg)) {
+        idx += 1;
+        continue;
+      }
+      break;
+    }
   }
 
-  const binary = segment[idx];
+  return segment.slice(idx);
+}
+
+function extractInlineShellScripts(segment) {
+  const unwrapped = unwrapCommandSegment(segment);
+  if (unwrapped.length === 0) {
+    return [];
+  }
+  const base = unwrapped[0].split("/").pop();
+  if (!SHELL_COMMANDS.has(base)) {
+    return [];
+  }
+  const scripts = [];
+  for (let i = 1; i < unwrapped.length; i += 1) {
+    const arg = unwrapped[i];
+    if (arg === "-c" || arg === "-lc" || arg === "-ec") {
+      if (unwrapped[i + 1]) {
+        scripts.push(unwrapped[i + 1]);
+      }
+      break;
+    }
+  }
+  return scripts;
+}
+
+function extractGhSubtokens(segment) {
+  const unwrapped = unwrapCommandSegment(segment);
+  const binary = unwrapped[0];
   if (!binary) {
     return null;
   }
@@ -118,7 +271,33 @@ function extractGhSubtokens(segment) {
   if (baseName !== "gh") {
     return null;
   }
-  return segment.slice(idx + 1);
+  return unwrapped.slice(1);
+}
+
+function extractGhPositional(ghArgs) {
+  const positional = [];
+  let endOfFlags = false;
+
+  for (let i = 0; i < ghArgs.length; i += 1) {
+    const arg = ghArgs[i];
+    if (endOfFlags) {
+      positional.push(arg);
+      continue;
+    }
+    if (arg === "--") {
+      endOfFlags = true;
+      continue;
+    }
+    if (arg.startsWith("-")) {
+      if (!arg.includes("=") && GH_VALUE_FLAGS.has(arg)) {
+        i += 1;
+      }
+      continue;
+    }
+    positional.push(arg);
+  }
+
+  return positional;
 }
 
 const DESTRUCTIVE_PAIRS = new Set([
@@ -248,6 +427,8 @@ export function extractSubshellCommands(commandLine) {
 
 /**
  * Evaluates a `run_command` CommandLine and returns a PreToolUse hook decision.
+ * Acts as a defense-in-depth guardrail; the primary enforcement boundary lives in
+ * the MCP server (`GHWF_READ_ONLY` + `spawn(..., { shell: false })`).
  */
 export function evaluateRunCommand(commandLine) {
   if (typeof commandLine !== "string" || commandLine.trim().length === 0) {
@@ -255,7 +436,19 @@ export function evaluateRunCommand(commandLine) {
   }
 
   const allCommands = [commandLine, ...extractSubshellCommands(commandLine)];
-  const segments = allCommands.flatMap((cmd) => splitShellSegments(cmd));
+  const segments = [];
+  for (let i = 0; i < allCommands.length; i += 1) {
+    const parsedSegments = splitShellSegments(allCommands[i]);
+    for (const seg of parsedSegments) {
+      segments.push(seg);
+      for (const inlineScript of extractInlineShellScripts(seg)) {
+        allCommands.push(
+          inlineScript,
+          ...extractSubshellCommands(inlineScript),
+        );
+      }
+    }
+  }
   let askReason = null;
 
   for (const segment of segments) {
@@ -264,7 +457,7 @@ export function evaluateRunCommand(commandLine) {
       continue;
     }
 
-    const positional = ghArgs.filter((arg) => !arg.startsWith("-"));
+    const positional = extractGhPositional(ghArgs);
     const primary = positional[0] ?? "";
     const secondary = positional[1] ?? "";
     const pair = `${primary} ${secondary}`.trim();
@@ -302,17 +495,20 @@ export function evaluateRunCommand(commandLine) {
       if (method && method !== "GET") {
         askReason = `Raw 'gh api -X ${method}' mutation detected. Prefer ghwf_pr_review_action or ghwf_pr_write when applicable, or confirm this mutation.`;
       } else if (
+        !method &&
         secondary !== "graphql" &&
         ghArgs.some(
           (arg) =>
             arg === "-f" ||
             arg === "-F" ||
             arg === "--field" ||
-            arg === "--raw-field",
+            arg === "--raw-field" ||
+            arg === "--input" ||
+            arg.startsWith("--input="),
         )
       ) {
         askReason =
-          "Raw 'gh api' call with field parameters defaults to POST in gh CLI. Confirm before mutating GitHub state, or use ghwf_api_readonly for GET requests.";
+          "Raw 'gh api' call with field/input parameters defaults to POST in gh CLI. Confirm before mutating GitHub state, or use ghwf_api_readonly for GET requests.";
       }
       continue;
     }

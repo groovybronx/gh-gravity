@@ -1,4 +1,5 @@
 import { GhRunnerError } from "./gh-runner.js";
+import { parseOwnerRepo } from "./repo-resolver.js";
 
 export interface McpToolResult {
   [key: string]: unknown;
@@ -77,9 +78,39 @@ export function stripAnsi(input: string): string {
   );
 }
 
+/**
+ * Validates a positional CLI argument to prevent flag injection (leading `-`) and NUL bytes.
+ */
+export function assertSafeCliArg(value: string, fieldName: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    throw new GhRunnerError(
+      "VALIDATION_ERROR",
+      `'${fieldName}' must not be empty.`,
+      `Provide a valid non-empty value for '${fieldName}'.`,
+    );
+  }
+  if (trimmed.startsWith("-")) {
+    throw new GhRunnerError(
+      "VALIDATION_ERROR",
+      `Invalid '${fieldName}' value '${trimmed}': leading '-' is not allowed.`,
+      `Provide a valid '${fieldName}' identifier (not a CLI flag).`,
+    );
+  }
+  if (trimmed.includes("\0")) {
+    throw new GhRunnerError(
+      "VALIDATION_ERROR",
+      `Invalid '${fieldName}' value: NUL bytes are not allowed.`,
+      `Provide a clean '${fieldName}' value.`,
+    );
+  }
+  return trimmed;
+}
+
 export function appendRepoFlag(args: string[], repo?: string): string[] {
   if (repo && repo.trim().length > 0) {
-    args.push("-R", repo.trim());
+    const parsed = parseOwnerRepo(repo);
+    args.push("-R", parsed.nameWithOwner);
   }
   return args;
 }

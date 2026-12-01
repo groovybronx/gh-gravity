@@ -1,8 +1,12 @@
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   assertWriteAllowed,
   buildHeadlessEnv,
   classifyCommandError,
+  createGhRunner,
   GhRunnerError,
   isReadOnlyMode,
 } from "../gh-runner.js";
@@ -81,4 +85,36 @@ describe("gh-runner", () => {
     );
     expect(genericErr.code).toBe("COMMAND_FAILED");
   });
+
+  it("rejects non-existent working directories with VALIDATION_ERROR", async () => {
+    const runner = createGhRunner();
+    await expect(
+      runner.runGhText(["--version"], {
+        cwd: "/nonexistent-gh-gravity-dir-12345",
+      }),
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+  });
+
+  it("escalates to SIGKILL when a timed-out child ignores SIGTERM", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gh-gravity-sigkill-"));
+    const fakeGh = join(dir, "gh");
+    writeFileSync(
+      fakeGh,
+      "#!/bin/sh\ntrap '' TERM\nwhile true; do sleep 1; done\n",
+      "utf8",
+    );
+    chmodSync(fakeGh, 0o755);
+
+    const origPath = process.env.PATH ?? "";
+    process.env.PATH = `${dir}:${origPath}`;
+    try {
+      const runner = createGhRunner();
+      await expect(
+        runner.runGhText([], { timeoutMs: 100 }),
+      ).rejects.toMatchObject({ code: "TIMEOUT" });
+    } finally {
+      process.env.PATH = origPath;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 10_000);
 });

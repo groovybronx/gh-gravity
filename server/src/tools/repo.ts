@@ -176,7 +176,7 @@ export async function getRepoContext(
   if (input.repo || git.isGitRepo) {
     const repoArgs = ["repo", "view"];
     if (input.repo && input.repo.trim().length > 0) {
-      repoArgs.push(input.repo.trim());
+      repoArgs.push(parseOwnerRepo(input.repo).nameWithOwner);
     }
     repoArgs.push("--json", "nameWithOwner,url,isFork,defaultBranchRef,parent");
     try {

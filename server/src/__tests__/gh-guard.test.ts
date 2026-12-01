@@ -87,4 +87,31 @@ describe("gh-guard PreToolUse hook", () => {
       "allow",
     );
   });
+
+  it("handles global/value flags, wrappers, inline shells, and gh api --input", () => {
+    expect(evaluateRunCommand("gh -R owner/repo pr merge 42").decision).toBe(
+      "ask",
+    );
+    expect(evaluateRunCommand("gh pr -R owner/repo merge 42").decision).toBe(
+      "ask",
+    );
+    expect(evaluateRunCommand("gh --repo owner/repo auth token").decision).toBe(
+      "deny",
+    );
+    expect(
+      evaluateRunCommand("gh -R owner/repo run view 123 --log-failed").decision,
+    ).toBe("deny");
+    expect(
+      evaluateRunCommand("gh api /repos/acme/demo/issues --input payload.json")
+        .decision,
+    ).toBe("ask");
+    expect(evaluateRunCommand("env -i gh auth token").decision).toBe("deny");
+    expect(evaluateRunCommand("timeout 10 gh pr merge 1").decision).toBe("ask");
+    expect(
+      evaluateRunCommand('bash -c "gh repo delete acme/demo"').decision,
+    ).toBe("deny");
+    expect(evaluateRunCommand("gh --repo owner/repo pr view 10").decision).toBe(
+      "allow",
+    );
+  });
 });

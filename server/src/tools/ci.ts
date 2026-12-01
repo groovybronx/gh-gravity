@@ -7,7 +7,12 @@ import {
   GhRunnerError,
   runGhJson,
 } from "../gh-runner.js";
-import { appendRepoFlag, stripAnsi, withToolBoundary } from "../mcp-utils.js";
+import {
+  appendRepoFlag,
+  assertSafeCliArg,
+  stripAnsi,
+  withToolBoundary,
+} from "../mcp-utils.js";
 import { resolveRepo } from "../repo-resolver.js";
 
 const CiLogsInputSchema = z.object({
@@ -257,6 +262,9 @@ function matchesAnyJob(
 const ERROR_MARKER_RE =
   /##\[error\]|\bFAIL\b|AssertionError|TypeError|SyntaxError|ReferenceError|\bError:|Exception:|panic:|Exit status [1-9]|ELIFECYCLE|ERR_PNPM/i;
 const MAX_FOCUSED_EXCERPT_CHARS = 32_000;
+const MAX_ZIP_ENTRIES = 500;
+const MAX_ENTRY_UNCOMPRESSED_BYTES = 20 * 1024 * 1024;
+const MAX_TOTAL_UNCOMPRESSED_BYTES = 100 * 1024 * 1024;
 
 function extractErrorFocusedExcerpt(
   lines: readonly string[],
@@ -371,9 +379,34 @@ export async function extractFailedLogsFromZip(
     matched = candidateEntries;
   }
 
+  if (matched.length > MAX_ZIP_ENTRIES) {
+    throw new GhRunnerError(
+      "OUTPUT_TOO_LARGE",
+      `Workflow log archive matched ${matched.length} entries, exceeding limit (${MAX_ZIP_ENTRIES}).`,
+      "Narrow the query with 'jobNameFilter'.",
+    );
+  }
+
+  let totalUncompressedBytes = 0;
   const segments: ExtractedLogSegment[] = [];
   for (const entry of matched) {
-    const rawText = await entry.async("string");
+    const rawBuffer = await entry.async("nodebuffer");
+    if (rawBuffer.byteLength > MAX_ENTRY_UNCOMPRESSED_BYTES) {
+      throw new GhRunnerError(
+        "OUTPUT_TOO_LARGE",
+        `Log entry '${entry.name}' uncompressed size (${rawBuffer.byteLength} bytes) exceeds ${MAX_ENTRY_UNCOMPRESSED_BYTES} bytes.`,
+        "Narrow the query with 'jobNameFilter'.",
+      );
+    }
+    totalUncompressedBytes += rawBuffer.byteLength;
+    if (totalUncompressedBytes > MAX_TOTAL_UNCOMPRESSED_BYTES) {
+      throw new GhRunnerError(
+        "OUTPUT_TOO_LARGE",
+        `Total uncompressed log size exceeded ${MAX_TOTAL_UNCOMPRESSED_BYTES} bytes.`,
+        "Narrow the query with 'jobNameFilter'.",
+      );
+    }
+    const rawText = rawBuffer.toString("utf8");
     const cleaned = stripAnsi(rawText);
     const lines = cleaned.split(/\r?\n/);
     while (lines.length > 0 && lines[lines.length - 1] === "") {
@@ -613,7 +646,8 @@ export async function runCiAction(
         "Call ghwf_ci_logs with mode='list_workflows' to list workflow IDs or filenames.",
       );
     }
-    const args = ["workflow", "run", input.workflow.trim()];
+    const workflowArg = assertSafeCliArg(input.workflow, "workflow");
+    const args = ["workflow", "run", workflowArg];
     appendRepoFlag(args, input.repo);
     if (input.ref?.trim()) {
       args.push("--ref", input.ref.trim());

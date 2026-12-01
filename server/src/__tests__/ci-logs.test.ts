@@ -345,4 +345,16 @@ describe("ghwf_ci_logs raw ZIP extraction", () => {
       { cwd: undefined, stdin: '{"env":"staging"}' },
     );
   });
+
+  it("rejects ZIP archives exceeding the maximum entry count", async () => {
+    const zip = new JSZip();
+    for (let i = 0; i < 501; i += 1) {
+      zip.file(`job_${i}.txt`, "ok\n");
+    }
+    const zipBuffer = await zip.generateAsync({ type: "nodebuffer" });
+
+    await expect(
+      extractFailedLogsFromZip(zipBuffer, [], { tailLines: 50 }),
+    ).rejects.toMatchObject({ code: "OUTPUT_TOO_LARGE" });
+  });
 });

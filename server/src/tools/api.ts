@@ -68,13 +68,43 @@ export function assertReadOnlyGraphQl(query: string): void {
   }
 }
 
+const GRAPHQL_VAR_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
 export function validateRestEndpoint(endpoint: string): string {
   const trimmed = endpoint.trim();
+  if (!trimmed) {
+    throw new GhRunnerError(
+      "VALIDATION_ERROR",
+      "REST endpoint must not be empty.",
+      "Provide a relative GitHub API path such as '/repos/{owner}/{repo}/releases'.",
+    );
+  }
   if (/^https?:\/\//i.test(trimmed)) {
     throw new GhRunnerError(
       "VALIDATION_ERROR",
       "Absolute URLs are not allowed in ghwf_api_readonly; use relative API paths such as '/repos/{owner}/{repo}/releases'.",
       "Pass a relative GitHub API path.",
+    );
+  }
+  if (trimmed.startsWith("-")) {
+    throw new GhRunnerError(
+      "VALIDATION_ERROR",
+      "REST endpoint must not start with '-'.",
+      "Pass a relative GitHub API path starting with '/'.",
+    );
+  }
+  if (!trimmed.startsWith("/")) {
+    throw new GhRunnerError(
+      "VALIDATION_ERROR",
+      "REST endpoint must be a root-relative GitHub API path starting with '/'.",
+      "Pass a relative GitHub API path such as '/repos/{owner}/{repo}/releases'.",
+    );
+  }
+  if (/[\x00-\x1f\x7f\s]/.test(trimmed)) {
+    throw new GhRunnerError(
+      "VALIDATION_ERROR",
+      "REST endpoint must not contain whitespace or control characters.",
+      "Pass a clean GitHub API endpoint path.",
     );
   }
   if (trimmed.includes("..")) {
@@ -133,6 +163,13 @@ export async function runReadonlyApi(
 
   const args = ["api", "graphql", "-f", `query=${input.query}`];
   for (const [key, value] of Object.entries(input.variables ?? {})) {
+    if (!GRAPHQL_VAR_NAME_RE.test(key) || key === "query") {
+      throw new GhRunnerError(
+        "VALIDATION_ERROR",
+        `Invalid GraphQL variable name '${key}'.`,
+        "Use valid GraphQL identifier names (letters, digits, underscores, not 'query').",
+      );
+    }
     if (typeof value === "string") {
       args.push("-f", `${key}=${value}`);
     } else {
