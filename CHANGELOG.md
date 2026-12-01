@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/groovybronx/gh-gravity/compare/gh-gravity-v0.3.0...gh-gravity-v0.3.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **guard:** support namespaced MCP server names in PreToolUse ([f051956](https://github.com/groovybronx/gh-gravity/commit/f05195618a1a4ccc83822bd8b4b7e88c7cb595cb))
+
 ## [0.3.0](https://github.com/groovybronx/gh-gravity/compare/gh-gravity-v0.2.1...gh-gravity-v0.3.0) (2026-12-01)
 
 
