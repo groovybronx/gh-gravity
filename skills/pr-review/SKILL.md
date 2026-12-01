@@ -8,22 +8,22 @@ description: >-
 
 # Pull Request Review Workflow
 
-Follow this structured sequence to review a PR or inspect existing review feedback without exhausting context:
+Choose the depth that matches the user's request without exhausting context:
 
 ## 1. Resolve Repository & PR Context
 
-1. Call `ghwf_repo_context` to detect the current repository (`owner/repo`), branch, and active PR.
-2. Call `ghwf_pr_inspect` with `unresolvedOnly: true` (or `false` if full history is requested).
-   - Pay special attention to `inlineReviewThreads`: each entry includes `threadId`, `path`, `line`, `isOutdated`, and a compact `diffHunk` (pass `includeFullDiffHunks: true` only if full raw hunk context is needed).
-   - Check `pullRequest.statusChecks` (`failed`/`pending`/`failingChecks`) and `mergeStateStatus` for failing CI checks or merge conflicts (pass `includeAllChecks: true` only if you need the full list of passed checks).
+1. Call `ghwf_repo_context` to detect the active repository (`owner/repo`), hostname, branch, and PR (or use `ghwf_pr_inspect` with `mode: "list"` when searching open PRs).
+2. Call `ghwf_pr_inspect` (`mode: "inspect"`, `unresolvedOnly: true` or `false` if full history is requested).
+   - Inspect `inlineReviewThreads`: each entry includes `threadId`, `path`, `line`, `isOutdated`, and a compact `diffHunk` (pass `includeFullDiffHunks: true` only when raw full hunk context is required).
+   - Check `pullRequest.statusChecks` (`failed`/`pending`/`failingChecks`) and `mergeStateStatus` (pass `includeAllChecks: true` only when every passing check must be listed).
 
-## 2. Inspect Filtered Diff (Summary First)
+## 2. Inspect Filtered Diff (Quick Triage vs Deep Code Review)
 
-1. Call `ghwf_pr_diff` with `mode: "summary"` first to see changed files, line counts, and which lockfiles/generated artifacts are filtered by default.
-2. Call `ghwf_pr_diff` with `mode: "patch"` targeted per `filePath` for the files relevant to the review (use `startLine` + `maxLines` if a file patch is large).
+1. Always call `ghwf_pr_diff` with `mode: "summary"` first to see changed files, line counts, and noise files excluded by default.
+2. **Quick Triage** (when the user only asks for an overview, thread list, or check status): stop after `summary` and summarize the findings without fetching file-by-file patches.
+3. **Deep Code Review** (when the user asks for a full code review): call `ghwf_pr_diff` with `mode: "patch"` targeted per relevant `filePath` (use `startLine` + `maxLines` if large) and `read_file` for surrounding local context. Optionally check `ghwf_security_alerts` before approving.
 
-## 3. Correlate & Draft Findings
+## 3. Correlate, Draft & Confirm Mutations
 
-- Read local files with `read_file` when surrounding context beyond the diff hunk is needed.
 - Group findings by severity (**Blocking**, **Suggestion**, **Question**) with exact file paths and line numbers.
-- If responding to or resolving inline threads, ask the user for confirmation before calling `ghwf_pr_review_action` (`reply_thread`, `resolve_thread`, or `submit_review`).
+- Ask the user for explicit confirmation before calling `ghwf_pr_review_action` (`create_inline_comment`, `reply_thread`, `resolve_thread`, or `submit_review`) or `ghwf_pr_write` (`merge`, `ready`, `close`).

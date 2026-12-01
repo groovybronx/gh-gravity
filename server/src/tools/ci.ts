@@ -1,16 +1,21 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import JSZip from "jszip";
 import * as z from "zod";
-import { GhRunner, GhRunnerError, runGhJson } from "../gh-runner.js";
+import {
+  assertWriteAllowed,
+  GhRunner,
+  GhRunnerError,
+  runGhJson,
+} from "../gh-runner.js";
 import { appendRepoFlag, stripAnsi, withToolBoundary } from "../mcp-utils.js";
 import { resolveRepo } from "../repo-resolver.js";
 
 const CiLogsInputSchema = z.object({
   mode: z
-    .enum(["list_runs", "inspect_run", "fetch_failed_logs"])
+    .enum(["list_workflows", "list_runs", "inspect_run", "fetch_failed_logs"])
     .default("list_runs")
     .describe(
-      "'list_runs' lists recent workflow runs; 'inspect_run' lists jobs/failed steps; 'fetch_failed_logs' downloads the raw ZIP logs and extracts failed step tails without 64 KiB line truncation.",
+      "'list_workflows' lists repository workflows; 'list_runs' lists recent runs; 'inspect_run' lists jobs/failed steps; 'fetch_failed_logs' extracts raw ZIP logs without 64 KiB line truncation.",
     ),
   repo: z
     .string()
@@ -50,7 +55,7 @@ const CiLogsInputSchema = z.object({
     .min(1)
     .max(50)
     .default(10)
-    .describe("Max runs to list (for list_runs)."),
+    .describe("Max items to list (for list_runs and list_workflows)."),
   jobNameFilter: z
     .string()
     .min(1)
@@ -67,6 +72,63 @@ const CiLogsInputSchema = z.object({
     .describe(
       "Trailing lines to return per failed log file (for fetch_failed_logs).",
     ),
+  focusErrors: z
+    .boolean()
+    .default(false)
+    .describe(
+      "Extract compact context windows around failure/error markers plus trailing summary lines so large logs stay under inline size limits.",
+    ),
+});
+
+const CiActionInputSchema = z.object({
+  action: z.enum([
+    "rerun_failed",
+    "rerun_job",
+    "cancel_run",
+    "dispatch_workflow",
+  ]),
+  repo: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("Repository in 'owner/repo' format."),
+  cwd: z.string().min(1).optional().describe("Workspace directory."),
+  runId: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe(
+      "Workflow run ID (required for rerun_failed, rerun_job, and cancel_run).",
+    ),
+  jobId: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe("Database job ID from inspect_run (required for rerun_job)."),
+  debug: z
+    .boolean()
+    .optional()
+    .describe(
+      "Enable debug logging when rerunning (for rerun_failed/rerun_job).",
+    ),
+  workflow: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Workflow ID, file name (e.g. 'ci.yml'), or name (required for dispatch_workflow).",
+    ),
+  ref: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("Branch or tag name (optional for dispatch_workflow)."),
+  inputs: z
+    .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
+    .optional()
+    .describe("Workflow dispatch inputs serialized via stdin JSON."),
 });
 
 interface WorkflowRunItem {
@@ -192,10 +254,76 @@ function matchesAnyJob(
   });
 }
 
+const ERROR_MARKER_RE =
+  /##\[error\]|\bFAIL\b|AssertionError|TypeError|SyntaxError|ReferenceError|\bError:|Exception:|panic:|Exit status [1-9]|ELIFECYCLE|ERR_PNPM/i;
+const MAX_FOCUSED_EXCERPT_CHARS = 32_000;
+
+function extractErrorFocusedExcerpt(
+  lines: readonly string[],
+  tailLines: number,
+): { excerpt: string; truncatedHeadLines: number } {
+  const totalLines = lines.length;
+  if (totalLines <= tailLines) {
+    return { excerpt: lines.join("\n"), truncatedHeadLines: 0 };
+  }
+
+  const ranges: Array<[number, number]> = [];
+  for (let i = 0; i < totalLines; i += 1) {
+    if (ERROR_MARKER_RE.test(lines[i] ?? "")) {
+      const start = Math.max(0, i - 10);
+      const end = Math.min(totalLines - 1, i + 20);
+      const prev = ranges[ranges.length - 1];
+      if (prev && start <= prev[1] + 2) {
+        prev[1] = Math.max(prev[1], end);
+      } else {
+        ranges.push([start, end]);
+      }
+    }
+  }
+
+  if (ranges.length === 0) {
+    const startIdx = Math.max(0, totalLines - tailLines);
+    return {
+      excerpt: lines.slice(startIdx).join("\n"),
+      truncatedHeadLines: startIdx,
+    };
+  }
+
+  const tailStart = Math.max(0, totalLines - Math.min(40, tailLines));
+  const lastRange = ranges[ranges.length - 1];
+  if (lastRange && tailStart <= lastRange[1] + 2) {
+    lastRange[1] = totalLines - 1;
+  } else {
+    ranges.push([tailStart, totalLines - 1]);
+  }
+
+  const parts: string[] = [];
+  let prevEnd = -1;
+  for (const [start, end] of ranges) {
+    if (start > prevEnd + 1) {
+      parts.push(`... [skipped ${start - prevEnd - 1} lines] ...`);
+    }
+    for (let j = start; j <= end; j += 1) {
+      parts.push(lines[j] ?? "");
+    }
+    prevEnd = end;
+  }
+
+  let joined = parts.join("\n");
+  if (joined.length > MAX_FOCUSED_EXCERPT_CHARS) {
+    joined = `... [trimmed earlier focused output]\n${joined.slice(-MAX_FOCUSED_EXCERPT_CHARS)}`;
+  }
+
+  return {
+    excerpt: joined,
+    truncatedHeadLines: ranges[0]?.[0] ?? 0,
+  };
+}
+
 export async function extractFailedLogsFromZip(
   zipBuffer: Buffer,
   targetJobs: readonly ActionJob[],
-  options: { jobNameFilter?: string; tailLines: number },
+  options: { jobNameFilter?: string; tailLines: number; focusErrors?: boolean },
 ): Promise<ExtractedLogSegment[]> {
   const zip = await JSZip.loadAsync(zipBuffer);
   const allEntries = Object.values(zip.files)
@@ -261,16 +389,27 @@ export async function extractFailedLogsFromZip(
     }
 
     const totalLines = lines.length;
-    const startIdx = Math.max(0, totalLines - options.tailLines);
-    const tail = lines.slice(startIdx);
+    if (options.focusErrors) {
+      const focused = extractErrorFocusedExcerpt(lines, options.tailLines);
+      segments.push({
+        entryName: entry.name,
+        totalLines,
+        truncatedHeadLines: focused.truncatedHeadLines,
+        maxLineLengthBytes,
+        excerpt: focused.excerpt,
+      });
+    } else {
+      const startIdx = Math.max(0, totalLines - options.tailLines);
+      const tail = lines.slice(startIdx);
 
-    segments.push({
-      entryName: entry.name,
-      totalLines,
-      truncatedHeadLines: startIdx,
-      maxLineLengthBytes,
-      excerpt: tail.join("\n"),
-    });
+      segments.push({
+        entryName: entry.name,
+        totalLines,
+        truncatedHeadLines: startIdx,
+        maxLineLengthBytes,
+        excerpt: tail.join("\n"),
+      });
+    }
   }
 
   return segments;
@@ -296,16 +435,48 @@ async function fetchRunJobs(
   return flattenJobsPayload(payload);
 }
 
+interface WorkflowDefinitionItem {
+  id: number;
+  name: string;
+  path: string;
+  state: string;
+}
+
 export async function runCiLogs(
   runner: GhRunner,
-  input: z.infer<typeof CiLogsInputSchema>,
+  input: z.input<typeof CiLogsInputSchema>,
 ): Promise<Record<string, unknown>> {
-  if (input.mode === "list_runs") {
+  const mode = input.mode ?? "list_runs";
+  const limit = input.limit ?? 10;
+  const tailLines = input.tailLines ?? 150;
+  const focusErrors = input.focusErrors ?? false;
+
+  if (mode === "list_workflows") {
+    const args = [
+      "workflow",
+      "list",
+      "--limit",
+      String(limit),
+      "--json",
+      "id,name,path,state",
+    ];
+    appendRepoFlag(args, input.repo);
+    const workflows = await runGhJson<WorkflowDefinitionItem[]>(runner, args, {
+      cwd: input.cwd,
+    });
+    return {
+      mode: "list_workflows",
+      count: workflows.length,
+      workflows,
+    };
+  }
+
+  if (mode === "list_runs") {
     const args = [
       "run",
       "list",
       "--limit",
-      String(input.limit),
+      String(limit),
       "--json",
       "databaseId,displayTitle,status,conclusion,workflowName,headBranch,event,createdAt,url",
     ];
@@ -330,7 +501,7 @@ export async function runCiLogs(
   if (!input.runId) {
     throw new GhRunnerError(
       "VALIDATION_ERROR",
-      `'runId' is required for mode='${input.mode}'.`,
+      `'runId' is required for mode='${mode}'.`,
       "Call ghwf_ci_logs with mode='list_runs' first to find the run's databaseId.",
     );
   }
@@ -406,13 +577,15 @@ export async function runCiLogs(
   const targetJobs = failedJobs.length > 0 ? failedJobs : jobs;
   const segments = await extractFailedLogsFromZip(zipRes.stdout, targetJobs, {
     jobNameFilter: input.jobNameFilter,
-    tailLines: input.tailLines,
+    tailLines,
+    focusErrors,
   });
 
   return {
     mode: "fetch_failed_logs",
     repository: resolved.nameWithOwner,
     runId: input.runId,
+    focusErrors,
     extractionMethod: "raw_zip_api_bypassing_64kib_scanner",
     failedJobs: failedJobs.map((j) => ({
       name: j.name,
@@ -426,13 +599,94 @@ export async function runCiLogs(
   };
 }
 
+export async function runCiAction(
+  runner: GhRunner,
+  input: z.input<typeof CiActionInputSchema>,
+): Promise<Record<string, unknown>> {
+  assertWriteAllowed("ghwf_ci_action");
+
+  if (input.action === "dispatch_workflow") {
+    if (!input.workflow?.trim()) {
+      throw new GhRunnerError(
+        "VALIDATION_ERROR",
+        "'workflow' is required for 'dispatch_workflow'.",
+        "Call ghwf_ci_logs with mode='list_workflows' to list workflow IDs or filenames.",
+      );
+    }
+    const args = ["workflow", "run", input.workflow.trim()];
+    appendRepoFlag(args, input.repo);
+    if (input.ref?.trim()) {
+      args.push("--ref", input.ref.trim());
+    }
+    let stdinPayload: string | undefined;
+    if (input.inputs && Object.keys(input.inputs).length > 0) {
+      args.push("--json");
+      stdinPayload = JSON.stringify(input.inputs);
+    }
+    const res = await runner.runGhText(args, {
+      cwd: input.cwd,
+      stdin: stdinPayload,
+    });
+    return {
+      action: "dispatch_workflow",
+      workflow: input.workflow.trim(),
+      output: res.stdout.trim() || "Workflow dispatch triggered.",
+    };
+  }
+
+  if (!input.runId) {
+    throw new GhRunnerError(
+      "VALIDATION_ERROR",
+      `'runId' is required for action='${input.action}'.`,
+      "Provide the workflow run databaseId from ghwf_ci_logs.",
+    );
+  }
+
+  if (input.action === "cancel_run") {
+    const args = ["run", "cancel", String(input.runId)];
+    appendRepoFlag(args, input.repo);
+    const res = await runner.runGhText(args, { cwd: input.cwd });
+    return {
+      action: "cancel_run",
+      runId: input.runId,
+      output: res.stdout.trim() || "Workflow run cancellation requested.",
+    };
+  }
+
+  const args = ["run", "rerun"];
+  if (input.action === "rerun_job") {
+    if (!input.jobId) {
+      throw new GhRunnerError(
+        "VALIDATION_ERROR",
+        "'jobId' is required for action='rerun_job'.",
+        "Inspect the run via ghwf_ci_logs(mode='inspect_run') to obtain the job id.",
+      );
+    }
+    args.push("--job", String(input.jobId));
+  } else {
+    args.push(String(input.runId), "--failed");
+  }
+  appendRepoFlag(args, input.repo);
+  if (input.debug) {
+    args.push("--debug");
+  }
+
+  const res = await runner.runGhText(args, { cwd: input.cwd });
+  return {
+    action: input.action,
+    runId: input.runId,
+    ...(input.jobId ? { jobId: input.jobId } : {}),
+    output: res.stdout.trim() || `Triggered '${input.action}'.`,
+  };
+}
+
 export function registerCiTools(server: McpServer, runner: GhRunner): void {
   server.registerTool(
     "ghwf_ci_logs",
     {
       title: "Inspect GitHub Actions Runs & Truncation-Free Failed Logs",
       description:
-        "Lists CI workflow runs, inspects failed jobs/steps, and extracts failed step logs from raw ZIP archives via gh api (bypassing gh run view --log-failed's 64 KiB silent truncation bug).",
+        "Lists workflows/runs, inspects failed jobs/steps, and extracts failed step logs from raw ZIP archives via gh api (ignoring */system.txt, bypassing gh run view --log-failed's 64 KiB truncation bug, and optionally focusing around error markers).",
       inputSchema: CiLogsInputSchema,
       annotations: {
         readOnlyHint: true,
@@ -441,5 +695,21 @@ export function registerCiTools(server: McpServer, runner: GhRunner): void {
       },
     },
     async (args) => withToolBoundary(() => runCiLogs(runner, args)),
+  );
+
+  server.registerTool(
+    "ghwf_ci_action",
+    {
+      title: "Rerun, Cancel, or Dispatch GitHub Actions Workflows",
+      description:
+        "Performs write CI actions: rerun failed jobs (rerun_failed), rerun a specific job (rerun_job), cancel a run (cancel_run), or trigger workflow_dispatch (dispatch_workflow). Blocked when GHWF_READ_ONLY=true.",
+      inputSchema: CiActionInputSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: true,
+      },
+    },
+    async (args) => withToolBoundary(() => runCiAction(runner, args)),
   );
 }

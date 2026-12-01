@@ -1,6 +1,7 @@
 import { GhRunner, GhRunnerError, runGhJson } from "./gh-runner.js";
 
 export interface ResolvedRepo {
+  host?: string;
   owner: string;
   name: string;
   nameWithOwner: string;
@@ -10,7 +11,29 @@ export interface ResolvedRepo {
 const OWNER_REPO_REGEX =
   /^(?:([a-zA-Z0-9.-]+)\/)?([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+)$/;
 
+/**
+ * Extracts the hostname from an HTTPS or SSH git remote URL.
+ */
+export function extractHostFromRemoteUrl(url: string): string | null {
+  const trimmed = url.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const httpsMatch = /^https?:\/\/(?:[^@]+@)?([^/:]+)(?::\d+)?\//i.exec(
+    trimmed,
+  );
+  if (httpsMatch?.[1]) {
+    return httpsMatch[1].toLowerCase();
+  }
+  const sshScpMatch = /^(?:[^@]+@)?([a-zA-Z0-9.-]+):[^/]+\/.+$/.exec(trimmed);
+  if (sshScpMatch?.[1]) {
+    return sshScpMatch[1].toLowerCase();
+  }
+  return null;
+}
+
 export function parseOwnerRepo(slug: string): {
+  host?: string;
   owner: string;
   name: string;
   nameWithOwner: string;
@@ -24,14 +47,14 @@ export function parseOwnerRepo(slug: string): {
       "Provide repository in 'owner/repo' or 'host/owner/repo' format.",
     );
   }
+  const host = match[1] ? match[1].toLowerCase() : undefined;
   const owner = match[2];
   const name = match[3];
   return {
+    ...(host ? { host } : {}),
     owner,
     name,
-    nameWithOwner: match[1]
-      ? `${match[1]}/${owner}/${name}`
-      : `${owner}/${name}`,
+    nameWithOwner: host ? `${host}/${owner}/${name}` : `${owner}/${name}`,
   };
 }
 

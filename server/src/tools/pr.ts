@@ -25,12 +25,18 @@ export const DEFAULT_DIFF_EXCLUDES: readonly string[] = [
 ];
 
 const PrInspectInputSchema = z.object({
+  mode: z
+    .enum(["inspect", "list"])
+    .default("inspect")
+    .describe(
+      "'inspect' fetches full PR metadata + inline threads; 'list' searches/lists repository PRs.",
+    ),
   pr: z
     .string()
     .min(1)
     .optional()
     .describe(
-      "PR number, URL, or branch name (defaults to current branch PR).",
+      "PR number, URL, or branch name (for mode='inspect'; defaults to current branch PR).",
     ),
   repo: z
     .string()
@@ -67,6 +73,42 @@ const PrInspectInputSchema = z.object({
     .describe(
       "Include untruncated diffHunk context on review threads (default false; bounded tail hunk per thread).",
     ),
+  state: z
+    .enum(["open", "closed", "merged", "all"])
+    .default("open")
+    .describe("PR state filter (for mode='list')."),
+  author: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("Filter PRs by author login or '@me' (for mode='list')."),
+  base: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("Filter PRs by base branch (for mode='list')."),
+  head: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("Filter PRs by head branch (for mode='list')."),
+  label: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("Filter PRs by label (for mode='list')."),
+  search: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("GitHub search query filter (for mode='list')."),
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(100)
+    .default(20)
+    .describe("Maximum PRs to return (for mode='list')."),
 });
 
 const PrDiffInputSchema = z.object({
@@ -128,6 +170,7 @@ const PrReviewActionInputSchema = z.object({
     "reply_thread",
     "resolve_thread",
     "unresolve_thread",
+    "create_inline_comment",
     "submit_review",
   ]),
   repo: z
@@ -141,7 +184,7 @@ const PrReviewActionInputSchema = z.object({
     .min(1)
     .optional()
     .describe(
-      "PR number, URL, or branch (required for submit_review if not on PR branch).",
+      "PR number, URL, or branch (for submit_review or create_inline_comment; defaults to current branch PR).",
     ),
   threadId: z
     .string()
@@ -153,15 +196,57 @@ const PrReviewActionInputSchema = z.object({
   body: z
     .string()
     .optional()
-    .describe("Markdown body for reply_thread or submit_review."),
+    .describe(
+      "Markdown body for reply_thread, create_inline_comment, or submit_review.",
+    ),
   event: z
     .enum(["COMMENT", "APPROVE", "REQUEST_CHANGES"])
     .optional()
     .describe("Review decision for submit_review."),
+  path: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("Relative file path in the PR diff (for create_inline_comment)."),
+  line: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe("Target line number in the file (for create_inline_comment)."),
+  startLine: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe(
+      "Optional starting line for a multi-line comment (for create_inline_comment).",
+    ),
+  side: z
+    .enum(["RIGHT", "LEFT"])
+    .default("RIGHT")
+    .describe(
+      "Diff side for inline comment ('RIGHT' for new/added lines, 'LEFT' for deleted lines).",
+    ),
+  commitId: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Optional commit SHA (auto-resolved from PR headRefOid when omitted).",
+    ),
 });
 
 const PrWriteInputSchema = z.object({
-  action: z.enum(["create", "update"]),
+  action: z.enum([
+    "create",
+    "update",
+    "close",
+    "reopen",
+    "ready",
+    "convert_to_draft",
+    "merge",
+  ]),
   repo: z
     .string()
     .min(1)
@@ -172,13 +257,15 @@ const PrWriteInputSchema = z.object({
     .string()
     .min(1)
     .optional()
-    .describe("PR number, URL, or branch (for 'update')."),
+    .describe(
+      "PR number, URL, or branch (required for update/close/reopen/ready/convert_to_draft/merge if not on PR branch).",
+    ),
   title: z.string().min(1).optional().describe("Pull request title."),
   body: z
     .string()
     .optional()
     .describe(
-      "Pull request description in Markdown (passed safely via stdin).",
+      "Pull request description or closing/merge comment (passed safely via stdin where supported).",
     ),
   base: z
     .string()
@@ -196,6 +283,23 @@ const PrWriteInputSchema = z.object({
     .array(z.string().min(1))
     .optional()
     .describe("Labels to remove (for 'update')."),
+  mergeMethod: z
+    .enum(["merge", "squash", "rebase"])
+    .default("merge")
+    .describe("Merge strategy for action='merge'."),
+  deleteBranch: z
+    .boolean()
+    .optional()
+    .describe("Delete branch on close or merge."),
+  autoMerge: z
+    .boolean()
+    .optional()
+    .describe("Enable auto-merge when checks pass (for action='merge')."),
+  subject: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("Custom merge commit subject (for action='merge')."),
 });
 
 interface PrViewPayload {
@@ -439,10 +543,74 @@ function summarizeStatusChecks(
   };
 }
 
+interface PrListItem {
+  number: number;
+  url: string;
+  title: string;
+  state: string;
+  isDraft: boolean;
+  author: { login: string } | null;
+  baseRefName: string;
+  headRefName: string;
+  reviewDecision: string | null;
+  updatedAt: string;
+  labels?: Array<{ name: string }>;
+}
+
 export async function inspectPr(
   runner: GhRunner,
   input: z.input<typeof PrInspectInputSchema>,
 ): Promise<Record<string, unknown>> {
+  if ((input.mode ?? "inspect") === "list") {
+    const args = [
+      "pr",
+      "list",
+      "--state",
+      input.state ?? "open",
+      "--limit",
+      String(input.limit ?? 20),
+      "--json",
+      "number,url,title,state,isDraft,author,baseRefName,headRefName,reviewDecision,updatedAt,labels",
+    ];
+    appendRepoFlag(args, input.repo);
+    if (input.author?.trim()) {
+      args.push("--author", input.author.trim());
+    }
+    if (input.base?.trim()) {
+      args.push("--base", input.base.trim());
+    }
+    if (input.head?.trim()) {
+      args.push("--head", input.head.trim());
+    }
+    if (input.label?.trim()) {
+      args.push("--label", input.label.trim());
+    }
+    if (input.search?.trim()) {
+      args.push("--search", input.search.trim());
+    }
+
+    const items = await runGhJson<PrListItem[]>(runner, args, {
+      cwd: input.cwd,
+    });
+    return {
+      mode: "list",
+      count: items.length,
+      pullRequests: items.map((item) => ({
+        number: item.number,
+        url: item.url,
+        title: item.title,
+        state: item.state,
+        isDraft: item.isDraft,
+        author: item.author?.login ?? "unknown",
+        baseRefName: item.baseRefName,
+        headRefName: item.headRefName,
+        reviewDecision: item.reviewDecision,
+        updatedAt: item.updatedAt,
+        labels: (item.labels ?? []).map((l) => l.name),
+      })),
+    };
+  }
+
   const unresolvedOnly = input.unresolvedOnly ?? true;
   const maxThreads = input.maxThreads ?? 50;
   const includeAllChecks = input.includeAllChecks ?? false;
@@ -709,9 +877,75 @@ export async function getPrDiff(
 
 export async function executePrReviewAction(
   runner: GhRunner,
-  input: z.infer<typeof PrReviewActionInputSchema>,
+  input: z.input<typeof PrReviewActionInputSchema>,
 ): Promise<Record<string, unknown>> {
   assertWriteAllowed("ghwf_pr_review_action");
+
+  if (input.action === "create_inline_comment") {
+    if (!input.path?.trim() || !input.line || !input.body?.trim()) {
+      throw new GhRunnerError(
+        "VALIDATION_ERROR",
+        "'path', 'line', and non-empty 'body' are required for 'create_inline_comment'.",
+        "Specify the target file path, 1-based line number, and comment body.",
+      );
+    }
+
+    const viewArgs = ["pr", "view"];
+    if (input.pr) {
+      viewArgs.push(input.pr);
+    }
+    appendRepoFlag(viewArgs, input.repo);
+    viewArgs.push("--json", "number,url,headRefOid");
+    const prRef = await runGhJson<{
+      number: number;
+      url: string;
+      headRefOid: string;
+    }>(runner, viewArgs, { cwd: input.cwd });
+
+    const fromUrl = parseOwnerRepoFromUrl(prRef.url);
+    const resolved =
+      fromUrl ??
+      (await resolveRepo(runner, { repo: input.repo, cwd: input.cwd }));
+    const commitId = input.commitId?.trim() || prRef.headRefOid;
+    const side = input.side ?? "RIGHT";
+
+    const payload: Record<string, unknown> = {
+      body: input.body,
+      commit_id: commitId,
+      path: input.path.trim(),
+      line: input.line,
+      side,
+    };
+    if (input.startLine !== undefined) {
+      payload.start_line = input.startLine;
+      payload.start_side = side;
+    }
+
+    const created = await runGhJson<Record<string, unknown>>(
+      runner,
+      [
+        "api",
+        "-X",
+        "POST",
+        `/repos/${resolved.owner}/${resolved.name}/pulls/${prRef.number}/comments`,
+        "--input",
+        "-",
+      ],
+      { cwd: input.cwd, stdin: JSON.stringify(payload) },
+    );
+
+    return {
+      action: "create_inline_comment",
+      comment: {
+        id: created.id ?? null,
+        url: created.html_url ?? null,
+        path: created.path ?? input.path.trim(),
+        line: created.line ?? input.line,
+        side: created.side ?? side,
+        createdAt: created.created_at ?? null,
+      },
+    };
+  }
 
   if (input.action === "reply_thread") {
     if (!input.threadId || !input.body?.trim()) {
@@ -858,7 +1092,7 @@ export async function executePrReviewAction(
 
 export async function writePullRequest(
   runner: GhRunner,
-  input: z.infer<typeof PrWriteInputSchema>,
+  input: z.input<typeof PrWriteInputSchema>,
 ): Promise<Record<string, unknown>> {
   assertWriteAllowed("ghwf_pr_write");
 
@@ -893,6 +1127,97 @@ export async function writePullRequest(
     return {
       action: "create",
       url: res.stdout.trim(),
+    };
+  }
+
+  if (input.action === "close") {
+    const args = ["pr", "close"];
+    if (input.pr) {
+      args.push(input.pr);
+    }
+    appendRepoFlag(args, input.repo);
+    if (input.deleteBranch) {
+      args.push("--delete-branch");
+    }
+    if (input.body?.trim()) {
+      args.push("--comment", input.body.trim());
+    }
+    const res = await runner.runGhText(args, { cwd: input.cwd });
+    return {
+      action: "close",
+      output: res.stdout.trim() || "Pull request closed.",
+    };
+  }
+
+  if (input.action === "reopen") {
+    const args = ["pr", "reopen"];
+    if (input.pr) {
+      args.push(input.pr);
+    }
+    appendRepoFlag(args, input.repo);
+    if (input.body?.trim()) {
+      args.push("--comment", input.body.trim());
+    }
+    const res = await runner.runGhText(args, { cwd: input.cwd });
+    return {
+      action: "reopen",
+      output: res.stdout.trim() || "Pull request reopened.",
+    };
+  }
+
+  if (input.action === "ready" || input.action === "convert_to_draft") {
+    const args = ["pr", "ready"];
+    if (input.pr) {
+      args.push(input.pr);
+    }
+    appendRepoFlag(args, input.repo);
+    if (input.action === "convert_to_draft") {
+      args.push("--undo");
+    }
+    const res = await runner.runGhText(args, { cwd: input.cwd });
+    return {
+      action: input.action,
+      output:
+        res.stdout.trim() ||
+        (input.action === "ready"
+          ? "Pull request marked ready for review."
+          : "Pull request converted to draft."),
+    };
+  }
+
+  if (input.action === "merge") {
+    const args = ["pr", "merge"];
+    if (input.pr) {
+      args.push(input.pr);
+    }
+    appendRepoFlag(args, input.repo);
+    const mergeMethod = input.mergeMethod ?? "merge";
+    const methodFlagMap: Record<"merge" | "squash" | "rebase", string> = {
+      merge: "--merge",
+      squash: "--squash",
+      rebase: "--rebase",
+    };
+    args.push(methodFlagMap[mergeMethod]);
+    if (input.deleteBranch) {
+      args.push("--delete-branch");
+    }
+    if (input.autoMerge) {
+      args.push("--auto");
+    }
+    if (input.subject?.trim()) {
+      args.push("--subject", input.subject.trim());
+    }
+    if (input.body !== undefined && input.body.length > 0) {
+      args.push("--body-file", "-");
+    }
+    const res = await runner.runGhText(args, {
+      cwd: input.cwd,
+      stdin: input.body && input.body.length > 0 ? input.body : undefined,
+    });
+    return {
+      action: "merge",
+      mergeMethod,
+      output: res.stdout.trim() || "Pull request merged.",
     };
   }
 
@@ -931,9 +1256,9 @@ export function registerPrTools(server: McpServer, runner: GhRunner): void {
   server.registerTool(
     "ghwf_pr_inspect",
     {
-      title: "Inspect Pull Request & Inline Review Threads",
+      title: "Inspect or List Pull Requests & Inline Review Threads",
       description:
-        "Fetches full PR metadata, status checks, reviews, general comments, and GraphQL inline reviewThreads (including threadId, isResolved, path, line, diffHunk) that gh pr view omits.",
+        "Lists/filters PRs (mode='list') or fetches full PR metadata, summarized statusChecks, reviews, comments, and GraphQL inline reviewThreads (mode='inspect').",
       inputSchema: PrInspectInputSchema,
       annotations: {
         readOnlyHint: true,
@@ -963,9 +1288,9 @@ export function registerPrTools(server: McpServer, runner: GhRunner): void {
   server.registerTool(
     "ghwf_pr_review_action",
     {
-      title: "Reply, Resolve, or Submit PR Review",
+      title: "Create Inline Comment, Reply, Resolve, or Submit PR Review",
       description:
-        "Performs PR review actions: reply to an inline review thread, resolve/unresolve a thread, or submit a review (COMMENT, APPROVE, REQUEST_CHANGES). Blocked when GHWF_READ_ONLY=true.",
+        "Performs PR review actions: create a new inline comment on a diff line (create_inline_comment), reply/resolve/unresolve a thread, or submit a review (COMMENT, APPROVE, REQUEST_CHANGES). Blocked when GHWF_READ_ONLY=true.",
       inputSchema: PrReviewActionInputSchema,
       annotations: {
         readOnlyHint: false,
@@ -979,9 +1304,9 @@ export function registerPrTools(server: McpServer, runner: GhRunner): void {
   server.registerTool(
     "ghwf_pr_write",
     {
-      title: "Create or Update Pull Request",
+      title: "Create, Update, Close, Ready, or Merge Pull Request",
       description:
-        "Creates or edits a pull request using safe stdin Markdown piping (--body-file -), avoiding shell escaping bugs and interactive prompts. Blocked when GHWF_READ_ONLY=true.",
+        "Manages PR lifecycle: create, update, close, reopen, ready, convert_to_draft, or merge (using stdin Markdown piping via --body-file - where applicable). Blocked when GHWF_READ_ONLY=true.",
       inputSchema: PrWriteInputSchema,
       annotations: {
         readOnlyHint: false,

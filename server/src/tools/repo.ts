@@ -7,6 +7,7 @@ import {
   runGhJson,
 } from "../gh-runner.js";
 import { withToolBoundary } from "../mcp-utils.js";
+import { extractHostFromRemoteUrl, parseOwnerRepo } from "../repo-resolver.js";
 
 const RepoContextInputSchema = z.object({
   cwd: z
@@ -46,6 +47,50 @@ interface GhPrSummary {
   isDraft: boolean;
   headRefName: string;
   baseRefName: string;
+}
+
+export interface AuthAccountSummary {
+  host: string;
+  login: string;
+  active: boolean;
+}
+
+/**
+ * Parses `gh auth status` output into structured host/login/active records without tokens.
+ */
+export function parseAuthAccounts(authOutput: string): AuthAccountSummary[] {
+  const accounts: AuthAccountSummary[] = [];
+  let currentHost = "github.com";
+
+  for (const rawLine of authOutput.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.toLowerCase().includes("token:")) {
+      continue;
+    }
+    if (/^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(line)) {
+      currentHost = line.toLowerCase();
+      continue;
+    }
+    const loggedInMatch = /Logged in to ([^\s]+) account ([^\s(]+)/i.exec(line);
+    if (loggedInMatch?.[1] && loggedInMatch[2]) {
+      currentHost = loggedInMatch[1].toLowerCase();
+      accounts.push({
+        host: currentHost,
+        login: loggedInMatch[2],
+        active: true,
+      });
+      continue;
+    }
+    const activeMatch = /^-\s*Active account:\s*(true|false)/i.exec(line);
+    if (activeMatch?.[1] && accounts.length > 0) {
+      const last = accounts[accounts.length - 1];
+      if (last) {
+        last.active = activeMatch[1].toLowerCase() === "true";
+      }
+    }
+  }
+
+  return accounts;
 }
 
 async function inspectGitWorkspace(
@@ -118,11 +163,13 @@ export async function getRepoContext(
   const authRes = await runner.runGhText(["auth", "status"], {
     cwd: effectiveCwd,
   });
-  const authSummary = (authRes.stderr || authRes.stdout)
+  const authRaw = authRes.stderr || authRes.stdout;
+  const authSummary = authRaw
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line.length > 0 && !line.toLowerCase().includes("token:"))
-    .slice(0, 8);
+    .slice(0, 12);
+  const accounts = parseAuthAccounts(authRaw);
 
   let repository: GhRepoView | null = null;
   let repositoryError: string | undefined;
@@ -168,8 +215,20 @@ export async function getRepoContext(
     }
   }
 
+  const explicitHost = input.repo ? parseOwnerRepo(input.repo).host : undefined;
+  const hostname =
+    explicitHost ??
+    extractHostFromRemoteUrl(repository?.url ?? "") ??
+    extractHostFromRemoteUrl(git.originUrl ?? "") ??
+    extractHostFromRemoteUrl(git.upstreamUrl ?? "") ??
+    accounts.find((a) => a.active)?.host ??
+    accounts[0]?.host ??
+    "github.com";
+
   return {
     readOnlyMode: isReadOnlyMode(),
+    hostname,
+    accounts,
     git,
     authSummary,
     repository,
@@ -185,7 +244,7 @@ export function registerRepoTools(server: McpServer, runner: GhRunner): void {
     {
       title: "Resolve GitHub Repository Context",
       description:
-        "Auto-detects the active git root, branch, remotes, authenticated gh account, GitHub repository slug (owner/repo), fork parent, and current-branch pull request.",
+        "Auto-detects the active git root, branch, remotes, GitHub/Enterprise hostname, authenticated gh accounts, repository slug (owner/repo), fork parent, and current-branch pull request.",
       inputSchema: RepoContextInputSchema,
       annotations: {
         readOnlyHint: true,
