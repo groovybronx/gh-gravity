@@ -78,16 +78,49 @@ export function getDefaultTimeoutMs(): number {
   return parsed;
 }
 
+export type SecurityLevel = "read_only" | "force_ask" | "ask" | "allow";
+
+const VALID_SECURITY_LEVELS = new Set<SecurityLevel>([
+  "read_only",
+  "force_ask",
+  "ask",
+  "allow",
+]);
+
+/**
+ * Resolves the active GHWF_SECURITY_LEVEL from environment variables.
+ * Preserves backward compatibility with GHWF_READ_ONLY; invalid values fail safe to 'read_only'.
+ */
+export function getSecurityLevel(): SecurityLevel {
+  const legacyReadOnly = process.env.GHWF_READ_ONLY?.trim().toLowerCase();
+  if (legacyReadOnly === "true") {
+    return "read_only";
+  }
+
+  const rawLevel = process.env.GHWF_SECURITY_LEVEL?.trim().toLowerCase();
+  if (rawLevel) {
+    return VALID_SECURITY_LEVELS.has(rawLevel as SecurityLevel)
+      ? (rawLevel as SecurityLevel)
+      : "read_only";
+  }
+
+  if (legacyReadOnly === "false") {
+    return "ask";
+  }
+
+  return "force_ask";
+}
+
 export function isReadOnlyMode(): boolean {
-  return process.env.GHWF_READ_ONLY?.trim().toLowerCase() === "true";
+  return getSecurityLevel() === "read_only";
 }
 
 export function assertWriteAllowed(toolName: string): void {
   if (isReadOnlyMode()) {
     throw new GhRunnerError(
       "READ_ONLY_BLOCKED",
-      `Write operation '${toolName}' is blocked because GHWF_READ_ONLY is set to "true".`,
-      'Set GHWF_READ_ONLY="false" in mcp_config.json or your environment if you want to allow GitHub mutations.',
+      `Write operation '${toolName}' is blocked because GHWF_SECURITY_LEVEL is set to "read_only" (or GHWF_READ_ONLY="true").`,
+      'Set GHWF_SECURITY_LEVEL="force_ask" (or "ask" / "allow") in mcp_config.json if you want to allow GitHub mutations.',
     );
   }
 }

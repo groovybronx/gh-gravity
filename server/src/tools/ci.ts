@@ -736,7 +736,7 @@ export function registerCiTools(server: McpServer, runner: GhRunner): void {
     {
       title: "Rerun, Cancel, or Dispatch GitHub Actions Workflows",
       description:
-        "Performs write CI actions: rerun failed jobs (rerun_failed), rerun a specific job (rerun_job), cancel a run (cancel_run), or trigger workflow_dispatch (dispatch_workflow). Blocked when GHWF_READ_ONLY=true.",
+        "Performs write CI actions: rerun failed jobs (rerun_failed), rerun a specific job (rerun_job), cancel a run (cancel_run), or trigger workflow_dispatch (dispatch_workflow). Blocked when GHWF_SECURITY_LEVEL=read_only (or GHWF_READ_ONLY=true).",
       inputSchema: CiActionInputSchema,
       annotations: {
         readOnlyHint: false,
