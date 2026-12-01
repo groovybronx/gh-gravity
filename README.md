@@ -33,7 +33,7 @@ Token-efficient Google Antigravity plugin for GitHub workflows powered by your l
 
 ## Benchmarks & Documentation
 
-Empirical two-level benchmarks (deterministic MCP vs CLI runs plus live Antigravity sessions on `Gemini 4 Carbon (Low)`) measure **82.3%–84.8% payload reduction** on PR diffs and 22-job CI failures, **100% inline review thread recall**, **101.8 s** end-to-end 22-job CI diagnosis (faster than raw `gh` at `111.7 s` with zero shell fallbacks), and **100% security guardrail accuracy** (`0` false positives).
+Empirical Level 1 benchmarks (paired MCP vs raw `gh` CLI runs on the current **11-tool** release) measure **77.3%–88.9% payload reduction** on PR diffs (`-83.0%` on small PR, `-88.9%` on `cli/cli#14952`) and 22-job CI failures (`-77.3%` on `vitest#46571308881`), **100% inline review thread recall**, and **100% security guardrail accuracy** (`35/35`, `0` false positives).
 
 ![Payload Volume Sent to the Agent](docs/assets/chart-volume.png)
 
