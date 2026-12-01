@@ -1,0 +1,12 @@
+# Changelog
+
+## [0.2.0](https://github.com/groovybronx/gh-gravity/compare/gh-gravity-v0.1.0...gh-gravity-v0.2.0) (2026-12-01)
+
+
+### Features
+
+* bundle standalone MCP server, default to read-only, and overhaul README ([#8](https://github.com/groovybronx/gh-gravity/issues/8)) ([c34d7cf](https://github.com/groovybronx/gh-gravity/commit/c34d7cf9157a508973dac2d6af07d7aff51395a7))
+* expand gh-gravity to 11 composite tools, subshell guard, discussions, security alerts, and CI ([99ac737](https://github.com/groovybronx/gh-gravity/commit/99ac7373ab4499476e089f8622e01c7d8deb96f3))
+* expand gh-gravity to 11 composite tools, subshell guard, discussions, security alerts, and CI ([33a60fb](https://github.com/groovybronx/gh-gravity/commit/33a60fbb3a86c33fd133f5d1e1ceb6e3d45574e3))
+* initial gh-gravity plugin, MCP server, tests, and docs ([e6bb51f](https://github.com/groovybronx/gh-gravity/commit/e6bb51fe08e720f3b8b0a87db86d149c5fd44681))
+* v0.2 composite tools, updated docs, and repo security hardening ([2eeb8da](https://github.com/groovybronx/gh-gravity/commit/2eeb8dace588027be297e603b5ced03c7e32b3ad))
