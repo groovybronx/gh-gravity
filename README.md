@@ -1,25 +1,26 @@
+<div align="center">
+  <img src="assets/logo.svg" alt="gh-gravity logo" width="140" />
+
 # 🚀 gh-gravity
 
-**GitHub workflows. Supercharged by AI. Without the token overhead.**
+  <p>
+    <strong>GitHub workflows. Supercharged by AI. Without the token overhead.</strong><br />
+    <em>The GitHub workflow engine built for Google Antigravity.</em>
+  </p>
 
-_The GitHub workflow engine built for Google Antigravity._
+  <p>
+    <a href="https://github.com/groovybronx/gh-gravity/stargazers"><img src="https://img.shields.io/github/stars/groovybronx/gh-gravity?style=for-the-badge&logo=github&color=yellow" alt="GitHub Stars"></a>
+    <a href="https://github.com/groovybronx/gh-gravity/blob/main/LICENSE"><img src="https://img.shields.io/github/license/groovybronx/gh-gravity?style=for-the-badge&color=blue" alt="MIT License"></a>
+    <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-20%2B-green?style=for-the-badge&logo=node.js" alt="Node.js 20+"></a>
+    <a href="https://github.com/groovybronx/gh-gravity/actions"><img src="https://img.shields.io/github/actions/workflow/status/groovybronx/gh-gravity/ci.yml?style=for-the-badge&logo=githubactions&label=CI" alt="CI Status"></a>
+  </p>
+</div>
 
 `gh-gravity` gives your AI coding agent a powerful, efficient, and secure way to interact with GitHub — from reviewing pull requests and diagnosing CI failures to managing issues, discussions, and security alerts.
 
 Powered by your local GitHub CLI, a compact pre-bundled MCP server, and purpose-built AI skills, it turns repetitive GitHub operations into streamlined, context-efficient workflows.
 
 **Less context. Better insights. Safer automation. More time building.**
-
-<p align="center">
-  <img src="assets/logo.svg" alt="gh-gravity logo" width="160" />
-</p>
-
-<p align="center">
-  <a href="https://github.com/groovybronx/gh-gravity/stargazers"><img src="https://img.shields.io/github/stars/groovybronx/gh-gravity?style=for-the-badge&logo=github&color=yellow" alt="GitHub Stars"></a>
-  <a href="https://github.com/groovybronx/gh-gravity/blob/main/LICENSE"><img src="https://img.shields.io/github/license/groovybronx/gh-gravity?style=for-the-badge&color=blue" alt="MIT License"></a>
-  <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-20%2B-green?style=for-the-badge&logo=node.js" alt="Node.js 20+"></a>
-  <a href="https://github.com/groovybronx/gh-gravity/actions"><img src="https://img.shields.io/github/actions/workflow/status/groovybronx/gh-gravity/ci.yml?style=for-the-badge&logo=githubactions&label=CI" alt="CI Status"></a>
-</p>
 
 ---
 

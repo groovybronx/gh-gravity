@@ -43,6 +43,18 @@ jobs:
       - name: Verify committed bundle is up to date
         run: git diff --exit-code server/dist/index.cjs
 
+      - name: Verify version parity
+        run: |
+          node -e '
+            const p = require("./plugin.json").version;
+            const s = require("./server/package.json").version;
+            const m = require("./.release-please-manifest.json")["."];
+            if (p !== s || p !== m) {
+              throw new Error(`Version mismatch: plugin.json=${p}, server/package.json=${s}, .release-please-manifest.json=${m}`);
+            }
+            console.log("Version parity OK:", p);
+          '
+
       - name: Run unit tests
         working-directory: server
         run: npm test
