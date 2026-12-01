@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.0](https://github.com/groovybronx/gh-gravity/compare/gh-gravity-v0.2.1...gh-gravity-v0.3.0) (2026-12-01)
+
+
+### Features
+
+* **security:** add unified GHWF_SECURITY_LEVEL with default force_ask ([882482f](https://github.com/groovybronx/gh-gravity/commit/882482f254ce86ecff75dfe305292f6e131ba3c8))
+* **security:** add unified GHWF_SECURITY_LEVEL with default force_ask ([8ed1385](https://github.com/groovybronx/gh-gravity/commit/8ed138539a028fe92fda2156dc680eb42ca4cda5))
+
 ## [0.2.1](https://github.com/groovybronx/gh-gravity/compare/gh-gravity-v0.2.0...gh-gravity-v0.2.1) (2026-12-01)
 
 
