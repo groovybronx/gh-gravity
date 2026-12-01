@@ -40,6 +40,9 @@ jobs:
         working-directory: server
         run: npm run build
 
+      - name: Verify committed bundle is up to date
+        run: git diff --exit-code server/dist/index.cjs
+
       - name: Run unit tests
         working-directory: server
         run: npm test

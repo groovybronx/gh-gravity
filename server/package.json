@@ -5,9 +5,9 @@
   "private": true,
   "type": "module",
   "description": "Token-efficient MCP server wrapping GitHub CLI (gh) for the gh-gravity Antigravity plugin",
-  "main": "dist/index.js",
+  "main": "dist/index.cjs",
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "esbuild src/index.ts --bundle --platform=node --target=node20 --format=cjs --minify --outfile=dist/index.cjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
   },
@@ -15,12 +15,13 @@
     "node": ">=20.0.0"
   },
   "dependencies": {
-    "@modelcontextprotocol/server": "latest",
+    "@modelcontextprotocol/server": "^2.4.0",
     "jszip": "^3.10.1",
     "zod": "^4.0.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
+    "esbuild": "^0.28.2",
     "typescript": "^5.7.0",
     "vitest": "^5.1.2"
   }

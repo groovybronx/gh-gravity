@@ -1,5 +1,6 @@
 node_modules/
 server/node_modules/
-server/dist/
+server/dist/*
+!server/dist/index.cjs
 .DS_Store
 *.log
