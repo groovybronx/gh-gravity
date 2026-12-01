@@ -11,4 +11,4 @@ When working with GitHub pull requests, issues, discussions, security alerts, or
 
 3. **Explicit User Confirmation for Public Mutations**:
    - Always summarize the intended action (target repo, PR/issue/run ID, thread/line target, review event, merge strategy, or title/body) and obtain explicit user confirmation before calling `ghwf_pr_write`, `ghwf_pr_review_action`, `ghwf_issue_write`, or `ghwf_ci_action`.
-   - If the user wants strict read-only protection at the MCP layer, advise setting `GHWF_READ_ONLY="true"` in `mcp_config.json`.
+   - If the user wants strict read-only protection at the MCP layer, advise setting `GHWF_SECURITY_LEVEL="read_only"` (or legacy `GHWF_READ_ONLY="true"`) in `mcp_config.json`. By default, `GHWF_SECURITY_LEVEL="force_ask"` enforces explicit confirmation before any write operation.

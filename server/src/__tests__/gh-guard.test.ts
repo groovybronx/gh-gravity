@@ -2,7 +2,12 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { evaluateRunCommand } from "../../../scripts/gh-guard.mjs";
+import {
+  evaluateMcpWriteTool,
+  evaluatePreToolUse,
+  evaluateRunCommand,
+  resolveSecurityLevel,
+} from "../../../scripts/gh-guard.mjs";
 
 describe("gh-guard PreToolUse hook", () => {
   it("denies raw gh run view --log and --log-failed", () => {
@@ -113,5 +118,68 @@ describe("gh-guard PreToolUse hook", () => {
     expect(evaluateRunCommand("gh --repo owner/repo pr view 10").decision).toBe(
       "allow",
     );
+  });
+
+  it("enforces GHWF_SECURITY_LEVEL on MCP write tools and run_command", () => {
+    expect(resolveSecurityLevel({})).toBe("force_ask");
+    expect(resolveSecurityLevel({ GHWF_SECURITY_LEVEL: "ask" })).toBe("ask");
+    expect(resolveSecurityLevel({ GHWF_SECURITY_LEVEL: "bogus" })).toBe(
+      "read_only",
+    );
+    expect(
+      resolveSecurityLevel({
+        GHWF_SECURITY_LEVEL: "allow",
+        GHWF_READ_ONLY: "true",
+      }),
+    ).toBe("read_only");
+
+    expect(
+      evaluateMcpWriteTool(
+        "ghwf_pr_write",
+        { action: "merge", repo: "acme/demo" },
+        "read_only",
+      ).decision,
+    ).toBe("deny");
+    expect(
+      evaluateMcpWriteTool(
+        "ghwf_pr_write",
+        { action: "merge", repo: "acme/demo" },
+        "force_ask",
+      ).decision,
+    ).toBe("force_ask");
+    expect(
+      evaluateMcpWriteTool(
+        "call_mcp_tool",
+        {
+          ServerName: "gh-gravity",
+          ToolName: "ghwf_issue_write",
+          Arguments: { action: "create" },
+        },
+        "ask",
+      ).decision,
+    ).toBe("ask");
+    expect(
+      evaluateMcpWriteTool(
+        "ghwf_ci_action",
+        { action: "rerun_failed" },
+        "allow",
+      ).decision,
+    ).toBe("allow");
+    expect(
+      evaluateMcpWriteTool("ghwf_pr_inspect", { mode: "inspect" }, "read_only")
+        .decision,
+    ).toBe("allow");
+
+    expect(
+      evaluatePreToolUse(
+        {
+          toolCall: {
+            name: "run_command",
+            args: { CommandLine: "gh pr create --title x" },
+          },
+        },
+        "force_ask",
+      ).decision,
+    ).toBe("force_ask");
   });
 });

@@ -7,18 +7,25 @@ import {
   buildHeadlessEnv,
   classifyCommandError,
   createGhRunner,
+  getSecurityLevel,
   GhRunnerError,
   isReadOnlyMode,
 } from "../gh-runner.js";
 
 describe("gh-runner", () => {
   const originalReadOnly = process.env.GHWF_READ_ONLY;
+  const originalSecurityLevel = process.env.GHWF_SECURITY_LEVEL;
 
   afterEach(() => {
     if (originalReadOnly === undefined) {
       delete process.env.GHWF_READ_ONLY;
     } else {
       process.env.GHWF_READ_ONLY = originalReadOnly;
+    }
+    if (originalSecurityLevel === undefined) {
+      delete process.env.GHWF_SECURITY_LEVEL;
+    } else {
+      process.env.GHWF_SECURITY_LEVEL = originalSecurityLevel;
     }
   });
 
@@ -117,4 +124,28 @@ describe("gh-runner", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   }, 10_000);
+
+  it("resolves GHWF_SECURITY_LEVEL tiers with fail-safe and legacy GHWF_READ_ONLY compat", () => {
+    delete process.env.GHWF_READ_ONLY;
+    delete process.env.GHWF_SECURITY_LEVEL;
+    expect(getSecurityLevel()).toBe("force_ask");
+    expect(isReadOnlyMode()).toBe(false);
+
+    process.env.GHWF_SECURITY_LEVEL = "ask";
+    expect(getSecurityLevel()).toBe("ask");
+    expect(() => assertWriteAllowed("ghwf_pr_write")).not.toThrow();
+
+    process.env.GHWF_SECURITY_LEVEL = "allow";
+    expect(getSecurityLevel()).toBe("allow");
+
+    process.env.GHWF_SECURITY_LEVEL = "invalid_tier";
+    expect(getSecurityLevel()).toBe("read_only");
+    expect(() => assertWriteAllowed("ghwf_pr_write")).toThrowError(
+      GhRunnerError,
+    );
+
+    process.env.GHWF_SECURITY_LEVEL = "allow";
+    process.env.GHWF_READ_ONLY = "true";
+    expect(getSecurityLevel()).toBe("read_only");
+  });
 });

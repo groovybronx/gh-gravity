@@ -1,6 +1,66 @@
-import { realpathSync } from "node:fs";
-import { resolve } from "node:path";
+import { readFileSync, realpathSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+
+const VALID_SECURITY_LEVELS = new Set([
+  "read_only",
+  "force_ask",
+  "ask",
+  "allow",
+]);
+const MCP_WRITE_TOOLS = new Set([
+  "ghwf_pr_write",
+  "ghwf_pr_review_action",
+  "ghwf_issue_write",
+  "ghwf_ci_action",
+]);
+const DEFAULT_MCP_CONFIG_PATH = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "../mcp_config.json",
+);
+
+/**
+ * Resolves the active GHWF_SECURITY_LEVEL from environment variables or mcp_config.json.
+ * Invalid values fail safe to 'read_only'; default when unset is 'force_ask'.
+ */
+export function resolveSecurityLevel(
+  env = process.env,
+  configPath = DEFAULT_MCP_CONFIG_PATH,
+) {
+  const legacyEnv = env.GHWF_READ_ONLY?.trim().toLowerCase();
+  if (legacyEnv === "true") {
+    return "read_only";
+  }
+
+  const rawEnv = env.GHWF_SECURITY_LEVEL?.trim().toLowerCase();
+  if (rawEnv) {
+    return VALID_SECURITY_LEVELS.has(rawEnv) ? rawEnv : "read_only";
+  }
+
+  if (legacyEnv === "false") {
+    return "ask";
+  }
+
+  try {
+    const parsed = JSON.parse(readFileSync(configPath, "utf8"));
+    const cfgEnv = parsed?.mcpServers?.["gh-gravity"]?.env;
+    const legacyCfg = cfgEnv?.GHWF_READ_ONLY?.trim?.().toLowerCase();
+    if (legacyCfg === "true") {
+      return "read_only";
+    }
+    const rawCfg = cfgEnv?.GHWF_SECURITY_LEVEL?.trim?.().toLowerCase();
+    if (rawCfg) {
+      return VALID_SECURITY_LEVELS.has(rawCfg) ? rawCfg : "read_only";
+    }
+    if (legacyCfg === "false") {
+      return "ask";
+    }
+  } catch {
+    // Missing or unreadable mcp_config.json falls through to default 'force_ask'.
+  }
+
+  return "force_ask";
+}
 
 const ENV_ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=.*$/;
 const WRAPPER_VALUE_FLAGS = new Map([
@@ -428,9 +488,9 @@ export function extractSubshellCommands(commandLine) {
 /**
  * Evaluates a `run_command` CommandLine and returns a PreToolUse hook decision.
  * Acts as a defense-in-depth guardrail; the primary enforcement boundary lives in
- * the MCP server (`GHWF_READ_ONLY` + `spawn(..., { shell: false })`).
+ * the MCP server (`GHWF_SECURITY_LEVEL` + `spawn(..., { shell: false })`).
  */
-export function evaluateRunCommand(commandLine) {
+export function evaluateRunCommand(commandLine, securityLevel = "ask") {
   if (typeof commandLine !== "string" || commandLine.trim().length === 0) {
     return { decision: "allow" };
   }
@@ -529,9 +589,84 @@ export function evaluateRunCommand(commandLine) {
 
   if (askReason) {
     return {
-      decision: "ask",
+      decision: securityLevel === "force_ask" ? "force_ask" : "ask",
       reason: askReason,
     };
+  }
+
+  return { decision: "allow" };
+}
+
+/**
+ * Evaluates an MCP write tool invocation against the active GHWF_SECURITY_LEVEL.
+ */
+export function evaluateMcpWriteTool(toolName, args, securityLevel) {
+  let targetTool = toolName;
+  if (toolName === "call_mcp_tool" || toolName === "mcp_tool") {
+    const serverName = args?.ServerName ?? args?.serverName;
+    if (serverName && serverName !== "gh-gravity") {
+      return { decision: "allow" };
+    }
+    targetTool = args?.ToolName ?? args?.toolName ?? args?.name ?? "";
+  }
+
+  if (!MCP_WRITE_TOOLS.has(targetTool)) {
+    return { decision: "allow" };
+  }
+
+  const innerArgs =
+    toolName === "call_mcp_tool" || toolName === "mcp_tool"
+      ? (args?.Arguments ?? args?.arguments ?? args)
+      : args;
+  const action =
+    typeof innerArgs?.action === "string" && innerArgs.action.trim()
+      ? innerArgs.action.trim()
+      : "write";
+  const targetRepo =
+    typeof innerArgs?.repo === "string" && innerArgs.repo.trim()
+      ? ` on ${innerArgs.repo.trim()}`
+      : "";
+
+  if (securityLevel === "read_only") {
+    return {
+      decision: "deny",
+      reason: `Blocked '${targetTool}' (${action}${targetRepo}) because GHWF_SECURITY_LEVEL is set to 'read_only'.`,
+    };
+  }
+
+  if (securityLevel === "force_ask") {
+    return {
+      decision: "force_ask",
+      reason: `Confirm GitHub write operation '${targetTool}' (${action}${targetRepo}).`,
+    };
+  }
+
+  if (securityLevel === "ask") {
+    return {
+      decision: "ask",
+      reason: `Confirm GitHub write operation '${targetTool}' (${action}${targetRepo}).`,
+    };
+  }
+
+  return { decision: "allow" };
+}
+
+/**
+ * Evaluates any PreToolUse hook payload (`run_command` or MCP write tools).
+ */
+export function evaluatePreToolUse(
+  payload,
+  securityLevel = resolveSecurityLevel(),
+) {
+  const toolName = payload?.toolCall?.name;
+  const args = payload?.toolCall?.args;
+
+  if (toolName === "run_command") {
+    return evaluateRunCommand(args?.CommandLine, securityLevel);
+  }
+
+  if (typeof toolName === "string") {
+    return evaluateMcpWriteTool(toolName, args, securityLevel);
   }
 
   return { decision: "allow" };
@@ -553,15 +688,7 @@ async function main() {
   }
 
   const payload = JSON.parse(raw);
-  const toolName = payload?.toolCall?.name;
-  const commandLine = payload?.toolCall?.args?.CommandLine;
-
-  if (toolName !== "run_command") {
-    process.stdout.write(JSON.stringify({ decision: "allow" }));
-    return;
-  }
-
-  const result = evaluateRunCommand(commandLine);
+  const result = evaluatePreToolUse(payload);
   process.stdout.write(JSON.stringify(result));
 }
 

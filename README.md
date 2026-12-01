@@ -179,7 +179,7 @@ Automation should be powerful without being reckless. `gh-gravity` includes mult
 - A `PreToolUse` shell guard ([scripts/gh-guard.mjs](scripts/gh-guard.mjs)).
 - Protection against dangerous or truncated GitHub commands.
 - Confirmation prompts for public mutations ([rules/AGENTS.md](rules/AGENTS.md)).
-- A read-only mode enabled by default (`GHWF_READ_ONLY="true"`).
+- Configurable security levels (`GHWF_SECURITY_LEVEL="force_ask"` by default, or `"read_only"`, `"ask"`, `"allow"`).
 
 **Automation with guardrails, not blind execution.**
 
@@ -189,21 +189,21 @@ Automation should be powerful without being reckless. `gh-gravity` includes mult
 
 A focused toolset covering the essential GitHub development lifecycle:
 
-| Tool                    | Purpose                                                     | Write Gated      |
-| :---------------------- | :---------------------------------------------------------- | :--------------- |
-| `ghwf_repo_context`     | Repository, branch, remote, and active PR discovery         | No               |
-| `ghwf_pr_inspect`       | Pull request listing, metadata, reviews, and inline threads | No               |
-| `ghwf_pr_diff`          | Summary and noise-filtered pull request diffs               | No               |
-| `ghwf_ci_logs`          | Workflow discovery, failed jobs, and CI log diagnostics     | No               |
-| `ghwf_ci_action`        | Rerun, cancel, and dispatch workflows                       | `GHWF_READ_ONLY` |
-| `ghwf_issue_search`     | Issue and discussion discovery                              | No               |
-| `ghwf_issue_write`      | Create, update, and manage issues                           | `GHWF_READ_ONLY` |
-| `ghwf_pr_review_action` | Inline comments, replies, resolutions, and reviews          | `GHWF_READ_ONLY` |
-| `ghwf_pr_write`         | Pull request creation and lifecycle management              | `GHWF_READ_ONLY` |
-| `ghwf_security_alerts`  | Security alert inspection                                   | No               |
-| `ghwf_api_readonly`     | Bounded read-only REST and GraphQL access                   | No               |
+| Tool                    | Purpose                                                     | Write Gated           |
+| :---------------------- | :---------------------------------------------------------- | :-------------------- |
+| `ghwf_repo_context`     | Repository, branch, remote, and active PR discovery         | No                    |
+| `ghwf_pr_inspect`       | Pull request listing, metadata, reviews, and inline threads | No                    |
+| `ghwf_pr_diff`          | Summary and noise-filtered pull request diffs               | No                    |
+| `ghwf_ci_logs`          | Workflow discovery, failed jobs, and CI log diagnostics     | No                    |
+| `ghwf_ci_action`        | Rerun, cancel, and dispatch workflows                       | `GHWF_SECURITY_LEVEL` |
+| `ghwf_issue_search`     | Issue and discussion discovery                              | No                    |
+| `ghwf_issue_write`      | Create, update, and manage issues                           | `GHWF_SECURITY_LEVEL` |
+| `ghwf_pr_review_action` | Inline comments, replies, resolutions, and reviews          | `GHWF_SECURITY_LEVEL` |
+| `ghwf_pr_write`         | Pull request creation and lifecycle management              | `GHWF_SECURITY_LEVEL` |
+| `ghwf_security_alerts`  | Security alert inspection                                   | No                    |
+| `ghwf_api_readonly`     | Bounded read-only REST and GraphQL access                   | No                    |
 
-Write operations are blocked by default until `GHWF_READ_ONLY` is set to `"false"`.
+Write operations require explicit `PreToolUse` approval by default (`GHWF_SECURITY_LEVEL="force_ask"`), or are hard-blocked when set to `"read_only"`.
 
 ---
 
@@ -257,7 +257,7 @@ Once installed, start with one of these prompts:
   Diagnose the latest failed GitHub Actions workflow. Identify the failing jobs, extract relevant errors and explain the root cause with recommended fixes.
   ```
 
-- **Create a pull request** _(requires `GHWF_READ_ONLY="false"`)_
+- **Create a pull request** _(prompts for approval under `GHWF_SECURITY_LEVEL="force_ask"`)_
 
   ```text
   Analyze the current branch changes and create a clean pull request with a meaningful title, structured description and appropriate context.
@@ -283,20 +283,21 @@ You can also invoke the bundled skills directly:
 
 The MCP server is configured through [mcp_config.json](mcp_config.json). Two environment variables control its execution behavior:
 
-| Variable          | Default   | Description                                                                                         |
-| :---------------- | :-------- | :-------------------------------------------------------------------------------------------------- |
-| `GHWF_READ_ONLY`  | `"true"`  | Blocks all MCP write operations (`READ_ONLY_BLOCKED`) by default; set to `"false"` to enable writes |
-| `GHWF_TIMEOUT_MS` | `"30000"` | Maximum execution time (ms) for GitHub CLI and Git subprocesses                                     |
+| Variable              | Default       | Description                                                                                                          |
+| :-------------------- | :------------ | :------------------------------------------------------------------------------------------------------------------- |
+| `GHWF_SECURITY_LEVEL` | `"force_ask"` | Controls write authorization: `"read_only"` (hard block), `"force_ask"` (always prompt), `"ask"` (prompt), `"allow"` |
+| `GHWF_TIMEOUT_MS`     | `"30000"`     | Maximum execution time (ms) for GitHub CLI and Git subprocesses                                                      |
 
-### Enable write operations
+### Security Levels (`GHWF_SECURITY_LEVEL`)
 
-By default, `gh-gravity` runs in **read-only mode** (`"GHWF_READ_ONLY": "true"`) for maximum safety. To allow your agent to create PRs, post review comments, manage issues, or rerun CI workflows, update [mcp_config.json](mcp_config.json):
+By default, `gh-gravity` uses **`"GHWF_SECURITY_LEVEL": "force_ask"`**, prompting for explicit approval before every GitHub write operation (`ghwf_pr_write`, `ghwf_pr_review_action`, `ghwf_issue_write`, `ghwf_ci_action`). You can customize this in [mcp_config.json](mcp_config.json):
 
-```json
-{
-  "GHWF_READ_ONLY": "false"
-}
-```
+- `"read_only"` — Hard-blocks all MCP write operations (`READ_ONLY_BLOCKED` + `PreToolUse` `deny`).
+- `"force_ask"` _(default)_ — Prompts for confirmation on every write (ignores "Always Allow" cache).
+- `"ask"` — Prompts for confirmation (respects "Always Allow" cache).
+- `"allow"` — Permits MCP writes without a `PreToolUse` prompt (still governed by [rules/AGENTS.md](rules/AGENTS.md)).
+
+_(Legacy `GHWF_READ_ONLY="true"` remains supported as a backward-compatible override for `"read_only"`.)_
 
 ---
 

@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
 import {
+  getSecurityLevel,
   GhRunner,
   GhRunnerError,
   isReadOnlyMode,
@@ -226,6 +227,7 @@ export async function getRepoContext(
     "github.com";
 
   return {
+    securityLevel: getSecurityLevel(),
     readOnlyMode: isReadOnlyMode(),
     hostname,
     accounts,

@@ -637,7 +637,7 @@ export function registerIssueTools(server: McpServer, runner: GhRunner): void {
     {
       title: "Create, Update, Comment, Close, or Reopen Issues",
       description:
-        "Manages repository issues: create, update (title, labels, assignees, body), comment, close, or reopen using safe stdin Markdown piping (--body-file -). Blocked when GHWF_READ_ONLY=true.",
+        "Manages repository issues: create, update (title, labels, assignees, body), comment, close, or reopen using safe stdin Markdown piping (--body-file -). Blocked when GHWF_SECURITY_LEVEL=read_only (or GHWF_READ_ONLY=true).",
       inputSchema: IssueWriteInputSchema,
       annotations: {
         readOnlyHint: false,

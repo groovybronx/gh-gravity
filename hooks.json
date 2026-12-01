@@ -2,7 +2,7 @@
   "gh-command-guard": {
     "PreToolUse": [
       {
-        "matcher": "run_command",
+        "matcher": "run_command|call_mcp_tool|mcp_tool|ghwf_.*",
         "hooks": [
           {
             "type": "command",

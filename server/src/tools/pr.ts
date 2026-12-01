@@ -1294,7 +1294,7 @@ export function registerPrTools(server: McpServer, runner: GhRunner): void {
     {
       title: "Create Inline Comment, Reply, Resolve, or Submit PR Review",
       description:
-        "Performs PR review actions: create a new inline comment on a diff line (create_inline_comment), reply/resolve/unresolve a thread, or submit a review (COMMENT, APPROVE, REQUEST_CHANGES). Blocked when GHWF_READ_ONLY=true.",
+        "Performs PR review actions: create a new inline comment on a diff line (create_inline_comment), reply/resolve/unresolve a thread, or submit a review (COMMENT, APPROVE, REQUEST_CHANGES). Blocked when GHWF_SECURITY_LEVEL=read_only (or GHWF_READ_ONLY=true).",
       inputSchema: PrReviewActionInputSchema,
       annotations: {
         readOnlyHint: false,
@@ -1310,7 +1310,7 @@ export function registerPrTools(server: McpServer, runner: GhRunner): void {
     {
       title: "Create, Update, Close, Ready, or Merge Pull Request",
       description:
-        "Manages PR lifecycle: create, update, close, reopen, ready, convert_to_draft, or merge (using stdin Markdown piping via --body-file - where applicable). Blocked when GHWF_READ_ONLY=true.",
+        "Manages PR lifecycle: create, update, close, reopen, ready, convert_to_draft, or merge (using stdin Markdown piping via --body-file - where applicable). Blocked when GHWF_SECURITY_LEVEL=read_only (or GHWF_READ_ONLY=true).",
       inputSchema: PrWriteInputSchema,
       annotations: {
         readOnlyHint: false,
