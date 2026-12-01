@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   server-checks:
     name: Typecheck, Build & Test (Node ${{ matrix.node-version }})

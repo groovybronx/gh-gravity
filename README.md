@@ -37,10 +37,10 @@ Empirical two-level benchmarks (deterministic MCP vs CLI runs plus live Antigrav
 
 ![Payload Volume Sent to the Agent](docs/assets/chart-volume.png)
 
+- **[Antigravity Git/GitHub Analysis](docs/antigravity-git-github-analysis.md)**: Deep-dive into recurring Antigravity Git/GitHub failures (extension breakage, keyring race conditions, Docker/PAT friction, 64 KiB CI truncation, quota bloat) and how `gh-gravity` resolves them.
 - **[Plugin Overview & Value Proposition](docs/plugin-overview.md)**: Developer pain points solved and architecture overview.
-- **[Benchmark Report & Charts](docs/benchmark.md)**: Level 1 & Level 2 measurements, before/after optimization charts, and offline 64 KiB / security checks.
-- **[Comparative Study](docs/comparison.md)**: Antigravity with vs without `gh-gravity`, strengths of each mode, and decision matrix.
 - **[Architecture & Component Reference](docs/architecture.md)**: Detailed reference for all 11 `ghwf_*` tools, default payload bounds, and 3-layer security controls.
+- **[Benchmark Protocol](docs/benchmark-protocol.md)**: Reproducible Level 1 (tool layer) and Level 2 (end-to-end `agy` session) evaluation methodology.
 
 ## Prerequisites
 
@@ -124,9 +124,9 @@ gh-gravity/
 ├── assets/
 │   └── logo.svg
 ├── docs/
+│   ├── antigravity-git-github-analysis.md
 │   ├── architecture.md
-│   ├── benchmark.md
-│   ├── comparison.md
+│   ├── benchmark-protocol.md
 │   ├── plugin-overview.md
 │   └── assets/
 │       ├── chart-volume.png
