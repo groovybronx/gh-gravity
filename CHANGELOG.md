@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.2](https://github.com/groovybronx/gh-gravity/compare/gh-gravity-v0.3.1...gh-gravity-v0.3.2) (2026-12-01)
+
+
+### Bug Fixes
+
+* **security:** harden shell guard, bound ZIP streaming, and align MCP hints ([7d40015](https://github.com/groovybronx/gh-gravity/commit/7d40015b78a18fe42985dd48e779fe7b9f0101e0))
+* **security:** harden shell guard, bound ZIP streaming, and align MCP hints ([65da68e](https://github.com/groovybronx/gh-gravity/commit/65da68efcd5657f6f4522ecbe63505fbb60856a4))
+
 ## [0.3.1](https://github.com/groovybronx/gh-gravity/compare/gh-gravity-v0.3.0...gh-gravity-v0.3.1) (2026-12-01)
 
 
