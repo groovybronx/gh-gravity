@@ -22,6 +22,10 @@ Powered by your local GitHub CLI, a compact pre-bundled MCP server, and purpose-
 
 **Less context. Better insights. Safer automation. More time building.**
 
+<div align="center">
+  <img src="docs/assets/demo.gif" alt="gh-gravity workflow demo: PR review and CI log diagnostics" width="840" />
+</div>
+
 ---
 
 ## ⚡ Why `gh-gravity`?
