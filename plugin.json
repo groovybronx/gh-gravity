@@ -1,7 +1,7 @@
 {
   "name": "gh-gravity",
   "displayName": "GitHub Workflow (gh-gravity)",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "logo": "assets/logo.svg",
   "description": "Token-efficient GitHub workflow plugin powered by local gh CLI: inline PR review threads, filtered diffs, truncation-free CI log diagnostics, and PreToolUse safety guardrails.",
   "author": {

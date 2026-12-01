@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.1](https://github.com/groovybronx/gh-gravity/compare/gh-gravity-v0.2.0...gh-gravity-v0.2.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **security:** harden gh-runner timeout, gh-guard flag parsing, CLI arg validation, and ZIP limits ([b141286](https://github.com/groovybronx/gh-gravity/commit/b141286b53cd2f802a6176da2c55a72ba6597c21))
+* **security:** harden gh-runner timeout, gh-guard flag parsing, CLI arg validation, and ZIP limits ([55f7700](https://github.com/groovybronx/gh-gravity/commit/55f770074720d71ab2bf88c166661866e79fd1d1))
+
 ## [0.2.0](https://github.com/groovybronx/gh-gravity/compare/gh-gravity-v0.1.0...gh-gravity-v0.2.0) (2026-12-01)
 
 
