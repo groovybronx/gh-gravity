@@ -5,7 +5,13 @@
   "logo": "assets/logo.svg",
   "description": "Token-efficient GitHub workflow plugin powered by local gh CLI: inline PR review threads, filtered diffs, truncation-free CI log diagnostics, and PreToolUse safety guardrails.",
   "author": {
-    "name": "Groovybronx"
+    "name": "Groovybronx",
+    "url": "https://github.com/groovybronx"
+  },
+  "homepage": "https://github.com/groovybronx/gh-gravity#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/groovybronx/gh-gravity"
   },
   "suggestedPrompts": [
     "Inspect the current branch PR including unresolved inline review threads",

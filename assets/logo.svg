@@ -1,7 +1,28 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <rect width="64" height="64" rx="14" fill="#0F172A"/>
-  <circle cx="22" cy="20" r="5" stroke="#38BDF8" stroke-width="3"/>
-  <circle cx="22" cy="44" r="5" stroke="#34D399" stroke-width="3"/>
-  <circle cx="44" cy="24" r="5" stroke="#A78BFA" stroke-width="3"/>
-  <path d="M22 25v14M22 29c8 0 22 0 22-5" stroke="#94A3B8" stroke-width="3" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <!-- ~10% outer margin baked in for Marketplace cards; subtle rim ensures contrast on both light and dark themes -->
+  <rect x="12" y="12" width="104" height="104" rx="24" fill="#0D1117" stroke="#30363D" stroke-width="2.5"/>
+
+  <!-- Bold GitHub Primer Pull Request / Branch structure -->
+  <path
+    d="M44 46v36M84 52v10c0 10-8 16-18 16H44"
+    stroke="#E6EDF3"
+    stroke-width="7"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+
+  <!-- Top-left commit node (GitHub Blue) -->
+  <circle cx="44" cy="40" r="9" fill="#0D1117" stroke="#58A6FF" stroke-width="6"/>
+
+  <!-- Bottom-left base node (GitHub Green - merged/passing) -->
+  <circle cx="44" cy="88" r="9" fill="#3FB950" stroke="#3FB950" stroke-width="4"/>
+
+  <!-- Top-right PR head node (GitHub Purple) -->
+  <circle cx="84" cy="44" r="9" fill="#0D1117" stroke="#A371F7" stroke-width="6"/>
+
+  <!-- AI / Gravity sparkle accent (top-right inside badge) -->
+  <path
+    d="M95 25l2 5.5 5.5 2-5.5 2-2 5.5-2-5.5-5.5-2 5.5-2 2-5.5Z"
+    fill="#58A6FF"
+  />
 </svg>
