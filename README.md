@@ -22,13 +22,14 @@ Token-efficient Google Antigravity plugin for GitHub workflows powered by your l
 
 ## Features
 
-- **8 Composite MCP Tools (`ghwf_*`)**: Replaces 43–93 fine-grained GitHub MCP schemas with intent-based tools, avoiding ~34k–55k tokens of idle context bloat.
-- **Compact Inline PR Review Threads (`ghwf_pr_inspect`)**: Queries GitHub GraphQL `reviewThreads` alongside `gh pr view`, exposing `threadId`, `isResolved`, `isOutdated`, `path`, `line`, summarized `statusChecks`, and a deduplicated, bounded `diffHunk` per thread (with `includeAllChecks` and `includeFullDiffHunks` opt-ins).
+- **11 Composite MCP Tools (`ghwf_*`)**: Replaces 43–93 fine-grained GitHub MCP schemas with intent-based tools, keeping idle context overhead minimal.
+- **PR Listing, Inline Threads & Lifecycle (`ghwf_pr_inspect`, `ghwf_pr_write`, `ghwf_pr_review_action`)**: Lists/filters PRs, fetches GraphQL `reviewThreads` with summarized `statusChecks` and bounded `diffHunk`, creates new inline review comments on diff lines, replies/resolves threads, and manages `create`/`update`/`ready`/`close`/`reopen`/`merge` via `stdin`.
 - **Noise-Filtered PR Diffs (`ghwf_pr_diff`)**: Returns file statistics first (`mode: "summary"`) and filters lockfiles/build artifacts (`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `go.sum`, `dist/**`, `build/**`, etc.) by default in `mode: "patch"`.
-- **Truncation-Free CI Logs (`ghwf_ci_logs`)**: Downloads raw run log ZIP archives via `gh api`, ignores `*/system.txt` runner metadata when preserving top-level job logs, supports punctuation-tolerant `jobNameFilter`, and extracts failed step tails in memory—bypassing `gh run view --log-failed`'s silent 64 KiB `bufio.Scanner` line truncation bug.
+- **Truncation-Free CI Logs & Workflow Control (`ghwf_ci_logs`, `ghwf_ci_action`)**: Downloads raw run log ZIP archives via `gh api`, ignores `*/system.txt` runner metadata, supports error-focused extraction (`focusErrors: true`), and reruns/cancels/dispatches workflows safely—bypassing `gh run view --log-failed`'s silent 64 KiB `bufio.Scanner` truncation bug.
+- **Issues, Discussions & Security Alerts (`ghwf_issue_search`, `ghwf_issue_write`, `ghwf_security_alerts`)**: Searches/inspects issues and GraphQL discussions, creates/updates/comments/closes issues via `stdin`, and summarizes Code Scanning, Dependabot, and Secret Scanning alerts.
 - **Headless Safe Runner**: Executes `gh` and `git` with `shell: false`, `GH_PROMPT_DISABLED=1`, `GH_PAGER=cat`, `NO_COLOR=1`, `GIT_TERMINAL_PROMPT=0`, and safe `stdin` Markdown piping (`--body-file -`).
 - **Progressive Skills & Subagent**: Ships [pr-review](skills/pr-review/SKILL.md), [fix-ci](skills/fix-ci/SKILL.md), [pr-create](skills/pr-create/SKILL.md), and the read-only [pr-reviewer](agents/pr-reviewer.md) subagent.
-- **`PreToolUse` Shell Guard ([hooks.json](hooks.json))**: [scripts/gh-guard.mjs](scripts/gh-guard.mjs) blocks `gh run view --log`/`--log-failed`, `gh auth token`, and destructive delete commands, while prompting confirmation on raw `gh` mutations.
+- **`PreToolUse` Shell Guard ([hooks.json](hooks.json))**: [scripts/gh-guard.mjs](scripts/gh-guard.mjs) inspects commands and nested `$()`/backtick subshells to block `gh run view --log`/`--log-failed`, `gh auth token`, and destructive delete commands, while prompting confirmation on raw `gh` mutations.
 
 ## Benchmarks & Documentation
 
@@ -36,9 +37,10 @@ Empirical two-level benchmarks (deterministic MCP vs CLI runs plus live Antigrav
 
 ![Payload Volume Sent to the Agent](docs/assets/chart-volume.png)
 
+- **[Plugin Overview & Value Proposition](docs/plugin-overview.md)**: Developer pain points solved and architecture overview.
 - **[Benchmark Report & Charts](docs/benchmark.md)**: Level 1 & Level 2 measurements, before/after optimization charts, and offline 64 KiB / security checks.
 - **[Comparative Study](docs/comparison.md)**: Antigravity with vs without `gh-gravity`, strengths of each mode, and decision matrix.
-- **[Architecture & Component Reference](docs/architecture.md)**: Detailed reference for all 8 `ghwf_*` tools, default payload bounds, and 3-layer security controls.
+- **[Architecture & Component Reference](docs/architecture.md)**: Detailed reference for all 11 `ghwf_*` tools, default payload bounds, and 3-layer security controls.
 
 ## Prerequisites
 
@@ -67,16 +69,19 @@ Once installed, start with one of the starter prompts declared in [plugin.json](
 
 ### MCP Tools
 
-| Tool                    | Mode / Purpose                                                                               | Write Gated      |
-| ----------------------- | -------------------------------------------------------------------------------------------- | ---------------- |
-| `ghwf_repo_context`     | Auto-detect git root, branch, remotes, `gh auth` status, and current-branch PR               | No               |
-| `ghwf_pr_inspect`       | Fetch PR metadata, summarized `statusChecks`, reviews, comments, and GraphQL `reviewThreads` | No               |
-| `ghwf_pr_diff`          | Inspect changed files (`summary`) or paginated, noise-filtered patches (`patch`)             | No               |
-| `ghwf_ci_logs`          | List workflow runs, inspect failed jobs/steps, and extract raw ZIP log tails                 | No               |
-| `ghwf_issue_search`     | Search issues (`list`) or inspect a single issue with bounded comments (`view`)              | No               |
-| `ghwf_pr_review_action` | Reply to threads, resolve/unresolve threads, or submit PR reviews                            | `GHWF_READ_ONLY` |
-| `ghwf_pr_write`         | Create or update PRs cleanly via `stdin` Markdown piping                                     | `GHWF_READ_ONLY` |
-| `ghwf_api_readonly`     | Execute bounded read-only REST (`GET`) or GraphQL queries                                    | No               |
+| Tool                    | Mode / Purpose                                                                              | Write Gated      |
+| ----------------------- | ------------------------------------------------------------------------------------------- | ---------------- |
+| `ghwf_repo_context`     | Auto-detect git root, branch, remotes, `hostname`, `gh auth` accounts, and active PR        | No               |
+| `ghwf_pr_inspect`       | List/filter PRs (`list`) or fetch metadata, `statusChecks`, and `reviewThreads` (`inspect`) | No               |
+| `ghwf_pr_diff`          | Inspect changed files (`summary`) or paginated, noise-filtered patches (`patch`)            | No               |
+| `ghwf_ci_logs`          | List workflows/runs, inspect failed jobs/steps, and extract ZIP log tails (`focusErrors`)   | No               |
+| `ghwf_ci_action`        | Rerun failed jobs/specific job, cancel run, or trigger `workflow_dispatch`                  | `GHWF_READ_ONLY` |
+| `ghwf_issue_search`     | Search/view repository issues and GraphQL discussions with bounded comments                 | No               |
+| `ghwf_issue_write`      | Create, update, comment on, close, or reopen issues via `stdin`                             | `GHWF_READ_ONLY` |
+| `ghwf_pr_review_action` | Create new inline diff comments, reply/resolve threads, or submit PR reviews                | `GHWF_READ_ONLY` |
+| `ghwf_pr_write`         | Manage PR lifecycle (`create`, `update`, `ready`, `close`, `reopen`, `merge`)               | `GHWF_READ_ONLY` |
+| `ghwf_security_alerts`  | Summarize Code Scanning, Dependabot, and Secret Scanning alerts                             | No               |
+| `ghwf_api_readonly`     | Execute bounded read-only REST (`GET`) or GraphQL queries                                   | No               |
 
 ### Bundled Skills, Rules & Subagent
 
@@ -88,10 +93,10 @@ Once installed, start with one of the starter prompts declared in [plugin.json](
 
 The MCP server environment is configured in [mcp_config.json](mcp_config.json):
 
-| Variable          | Default   | Description                                                                                        |
-| ----------------- | --------- | -------------------------------------------------------------------------------------------------- |
-| `GHWF_READ_ONLY`  | `"false"` | Set to `"true"` to hard-block `ghwf_pr_write` and `ghwf_pr_review_action` with `READ_ONLY_BLOCKED` |
-| `GHWF_TIMEOUT_MS` | `"30000"` | Per-command execution timeout in milliseconds for `gh` and `git` subprocesses                      |
+| Variable          | Default   | Description                                                                                                                                                 |
+| ----------------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GHWF_READ_ONLY`  | `"false"` | Set to `"true"` to hard-block all MCP write tools (`ghwf_pr_write`, `ghwf_pr_review_action`, `ghwf_issue_write`, `ghwf_ci_action`) with `READ_ONLY_BLOCKED` |
+| `GHWF_TIMEOUT_MS` | `"30000"` | Per-command execution timeout in milliseconds for `gh` and `git` subprocesses                                                                               |
 
 ## Testing
 
@@ -108,6 +113,9 @@ agy plugin validate . --strict --json
 
 ```text
 gh-gravity/
+├── .github/
+│   └── workflows/
+│       └── ci.yml
 ├── LICENSE
 ├── plugin.json
 ├── mcp_config.json
@@ -119,6 +127,7 @@ gh-gravity/
 │   ├── architecture.md
 │   ├── benchmark.md
 │   ├── comparison.md
+│   ├── plugin-overview.md
 │   └── assets/
 │       ├── chart-volume.png
 │       ├── chart-sessions.png
@@ -146,12 +155,14 @@ gh-gravity/
         │   ├── pr.ts
         │   ├── ci.ts
         │   ├── issues.ts
+        │   ├── security.ts
         │   └── api.ts
         └── __tests__/
             ├── gh-runner.test.ts
             ├── ci-logs.test.ts
             ├── pr-tools.test.ts
-            └── gh-guard.test.ts
+            ├── gh-guard.test.ts
+            └── issues-security.test.ts
 ```
 
 ## Contributing

@@ -1,9 +1,22 @@
 import JSZip from "jszip";
-import { describe, expect, it, vi } from "vitest";
-import type { GhRunner } from "../gh-runner.js";
-import { extractFailedLogsFromZip, runCiLogs } from "../tools/ci.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { GhRunnerError, type GhRunner } from "../gh-runner.js";
+import {
+  extractFailedLogsFromZip,
+  runCiAction,
+  runCiLogs,
+} from "../tools/ci.js";
 
 describe("ghwf_ci_logs raw ZIP extraction", () => {
+  const originalReadOnly = process.env.GHWF_READ_ONLY;
+
+  afterEach(() => {
+    if (originalReadOnly === undefined) {
+      delete process.env.GHWF_READ_ONLY;
+    } else {
+      process.env.GHWF_READ_ONLY = originalReadOnly;
+    }
+  });
   it("preserves lines larger than 100 KiB without Go bufio.Scanner 64 KiB truncation and strips ANSI", async () => {
     const zip = new JSZip();
     const hugeSingleLine = `2026-12-01T05:00:00Z ${"X".repeat(110_000)}`;
@@ -222,5 +235,114 @@ describe("ghwf_ci_logs raw ZIP extraction", () => {
       "Build/3_Compile.txt",
       "1_Unit Test.txt",
     ]);
+  });
+
+  it("focuses on error marker windows when focusErrors=true on long logs", async () => {
+    const zip = new JSZip();
+    const prefix = Array.from({ length: 120 }, (_, i) => `setup line ${i}`);
+    const failure = [
+      "FAIL test/auth.test.ts",
+      "AssertionError: expected 401 to equal 200",
+    ];
+    const middleCleanup = Array.from(
+      { length: 220 },
+      (_, i) => `cleanup line ${i}`,
+    );
+    const ending = ["##[error]Process completed with exit code 1."];
+    zip.file(
+      "0_CI.txt",
+      [...prefix, ...failure, ...middleCleanup, ...ending].join("\n"),
+    );
+
+    const zipBuffer = await zip.generateAsync({ type: "nodebuffer" });
+    const segments = await extractFailedLogsFromZip(
+      zipBuffer,
+      [
+        {
+          id: 9,
+          name: "CI",
+          status: "completed",
+          conclusion: "failure",
+          steps: [],
+        },
+      ],
+      { tailLines: 50, focusErrors: true },
+    );
+
+    expect(segments).toHaveLength(1);
+    const excerpt = segments[0]?.excerpt ?? "";
+    expect(excerpt).toContain("FAIL test/auth.test.ts");
+    expect(excerpt).toContain("AssertionError: expected 401 to equal 200");
+    expect(excerpt).toContain("skipped");
+    expect(excerpt).toContain("Process completed with exit code 1.");
+  });
+
+  it("lists workflows and executes write actions under ghwf_ci_action with GHWF_READ_ONLY gating", async () => {
+    const runGhText = vi.fn(async (args: readonly string[]) => {
+      if (args[0] === "workflow" && args[1] === "list") {
+        return {
+          stdout: JSON.stringify([
+            {
+              id: 1,
+              name: "CI",
+              path: ".github/workflows/ci.yml",
+              state: "active",
+            },
+          ]),
+          stderr: "",
+          exitCode: 0,
+        };
+      }
+      return { stdout: "Triggered\n", stderr: "", exitCode: 0 };
+    });
+    const runner: GhRunner = {
+      runGhText,
+      runGhBuffer: vi.fn(),
+      runGitText: vi.fn(),
+    };
+
+    const wf = await runCiLogs(runner, {
+      mode: "list_workflows",
+      repo: "acme/demo",
+      limit: 10,
+    });
+    expect(wf.count).toBe(1);
+
+    process.env.GHWF_READ_ONLY = "true";
+    await expect(
+      runCiAction(runner, { action: "rerun_failed", runId: 123 }),
+    ).rejects.toThrowError(GhRunnerError);
+
+    process.env.GHWF_READ_ONLY = "false";
+    await runCiAction(runner, {
+      action: "rerun_failed",
+      repo: "acme/demo",
+      runId: 123,
+    });
+    expect(runGhText).toHaveBeenCalledWith(
+      ["run", "rerun", "123", "--failed", "-R", "acme/demo"],
+      { cwd: undefined },
+    );
+
+    await runCiAction(runner, {
+      action: "dispatch_workflow",
+      repo: "acme/demo",
+      workflow: "ci.yml",
+      ref: "main",
+      inputs: { env: "staging" },
+    });
+    expect(runGhText).toHaveBeenCalledWith(
+      [
+        "workflow",
+        "run",
+        "ci.yml",
+        "-R",
+        "acme/demo",
+        "--ref",
+        "main",
+        "--json",
+      ],
+      { cwd: undefined, stdin: '{"env":"staging"}' },
+    );
   });
 });

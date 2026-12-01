@@ -70,4 +70,21 @@ describe("gh-guard PreToolUse hook", () => {
     expect(decision.decision).toBe("deny");
     expect(decision.reason).toContain("gh auth token");
   });
+
+  it("catches gh commands hidden inside $() and backtick subshells while ignoring single quotes", () => {
+    expect(evaluateRunCommand("echo $(gh auth token)").decision).toBe("deny");
+    expect(
+      evaluateRunCommand('echo "$(gh repo delete acme/demo)"').decision,
+    ).toBe("deny");
+    expect(
+      evaluateRunCommand("out=`gh run view 99 --log-failed`").decision,
+    ).toBe("deny");
+    expect(evaluateRunCommand("echo $(gh pr merge 42 --squash)").decision).toBe(
+      "ask",
+    );
+    expect(evaluateRunCommand("gh workflow run ci.yml").decision).toBe("ask");
+    expect(evaluateRunCommand("echo '$(gh auth token)'").decision).toBe(
+      "allow",
+    );
+  });
 });

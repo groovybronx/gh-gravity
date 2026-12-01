@@ -128,6 +128,7 @@ const DESTRUCTIVE_PAIRS = new Set([
   "variable delete",
   "ssh-key delete",
   "gpg-key delete",
+  "issue delete",
   "auth logout",
   "auth token",
 ]);
@@ -138,6 +139,7 @@ const WRITE_PAIRS = new Set([
   "pr close",
   "pr reopen",
   "pr edit",
+  "pr ready",
   "pr review",
   "pr comment",
   "issue create",
@@ -150,7 +152,99 @@ const WRITE_PAIRS = new Set([
   "repo create",
   "repo edit",
   "repo fork",
+  "run rerun",
+  "run cancel",
+  "workflow run",
+  "workflow enable",
+  "workflow disable",
 ]);
+
+/**
+ * Extracts nested command substitutions (`$(...)` and backticks) outside single quotes.
+ */
+export function extractSubshellCommands(commandLine) {
+  const nested = [];
+  let quote = null;
+  let escaped = false;
+
+  for (let i = 0; i < commandLine.length; i += 1) {
+    const ch = commandLine[i];
+    const next = commandLine[i + 1];
+
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      continue;
+    }
+    if (ch === "\\") {
+      escaped = true;
+      continue;
+    }
+    if (ch === '"' && quote === '"') {
+      quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      continue;
+    }
+
+    if (ch === "$" && next === "(") {
+      let depth = 1;
+      let innerQuote = null;
+      let innerEscaped = false;
+      let j = i + 2;
+      while (j < commandLine.length && depth > 0) {
+        const c = commandLine[j];
+        if (innerEscaped) {
+          innerEscaped = false;
+        } else if (innerQuote === "'") {
+          if (c === "'") innerQuote = null;
+        } else if (c === "\\") {
+          innerEscaped = true;
+        } else if (c === "'" || c === '"') {
+          innerQuote = innerQuote === c ? null : c;
+        } else if (!innerQuote) {
+          if (c === "(") depth += 1;
+          else if (c === ")") depth -= 1;
+        }
+        j += 1;
+      }
+      if (depth === 0) {
+        const body = commandLine.slice(i + 2, j - 1);
+        nested.push(body, ...extractSubshellCommands(body));
+        i = j - 1;
+      }
+      continue;
+    }
+
+    if (ch === "`") {
+      let j = i + 1;
+      let innerEscaped = false;
+      while (j < commandLine.length) {
+        const c = commandLine[j];
+        if (innerEscaped) {
+          innerEscaped = false;
+        } else if (c === "\\") {
+          innerEscaped = true;
+        } else if (c === "`") {
+          break;
+        }
+        j += 1;
+      }
+      if (j < commandLine.length) {
+        const body = commandLine.slice(i + 1, j);
+        nested.push(body, ...extractSubshellCommands(body));
+        i = j;
+      }
+    }
+  }
+
+  return nested;
+}
 
 /**
  * Evaluates a `run_command` CommandLine and returns a PreToolUse hook decision.
@@ -160,7 +254,8 @@ export function evaluateRunCommand(commandLine) {
     return { decision: "allow" };
   }
 
-  const segments = splitShellSegments(commandLine);
+  const allCommands = [commandLine, ...extractSubshellCommands(commandLine)];
+  const segments = allCommands.flatMap((cmd) => splitShellSegments(cmd));
   let askReason = null;
 
   for (const segment of segments) {

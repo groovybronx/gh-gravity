@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { GhRunnerError, type GhRunner } from "../gh-runner.js";
 import { assertReadOnlyGraphQl, validateRestEndpoint } from "../tools/api.js";
 import {
+  executePrReviewAction,
   filterDiffByFile,
   getPrDiff,
   inspectPr,
@@ -432,5 +433,249 @@ describe("PR and API tools", () => {
     expect(fullPr.reviews).toHaveLength(2);
     expect(fullThreads[0]?.diffHunkTruncated).toBeUndefined();
     expect(fullThreads[0]?.diffHunk).toBe(longHunk);
+  });
+
+  it("lists PRs with filters in mode='list' and extracts GHES hostname + accounts in ghwf_repo_context", async () => {
+    const runGhText = vi.fn(async (args: readonly string[]) => {
+      if (args[0] === "pr" && args[1] === "list") {
+        return {
+          stdout: JSON.stringify([
+            {
+              number: 12,
+              url: "https://ghe.example.com/acme/demo/pull/12",
+              title: "Feat: GHES support",
+              state: "OPEN",
+              isDraft: false,
+              author: { login: "alice" },
+              baseRefName: "main",
+              headRefName: "feat/ghes",
+              reviewDecision: "REVIEW_REQUIRED",
+              updatedAt: "2026-12-01T00:00:00Z",
+              labels: [{ name: "enhancement" }],
+            },
+          ]),
+          stderr: "",
+          exitCode: 0,
+        };
+      }
+      if (args[0] === "auth") {
+        return {
+          stdout: [
+            "ghe.example.com",
+            "  ✓ Logged in to ghe.example.com account alice (keyring)",
+            "  - Active account: true",
+            "  - Token: gho_secret_should_never_appear",
+            "  ✓ Logged in to github.com account bob (keyring)",
+            "  - Active account: false",
+          ].join("\n"),
+          stderr: "",
+          exitCode: 0,
+        };
+      }
+      if (args[0] === "repo" && args[1] === "view") {
+        return {
+          stdout: JSON.stringify({
+            nameWithOwner: "acme/demo",
+            url: "https://ghe.example.com/acme/demo",
+            isFork: false,
+            defaultBranchRef: { name: "main" },
+            parent: null,
+          }),
+          stderr: "",
+          exitCode: 0,
+        };
+      }
+      throw new Error(`Unexpected gh call: ${args.join(" ")}`);
+    });
+
+    const runner: GhRunner = {
+      runGhText,
+      runGhBuffer: vi.fn(),
+      runGitText: vi.fn(async () => {
+        throw new GhRunnerError("COMMAND_FAILED", "not a git repo", "init git");
+      }),
+    };
+
+    const listed = await inspectPr(runner, {
+      mode: "list",
+      repo: "acme/demo",
+      state: "open",
+      author: "alice",
+      limit: 10,
+    });
+    expect(listed.mode).toBe("list");
+    expect(listed.count).toBe(1);
+    expect(
+      (listed.pullRequests as Array<{ labels: string[] }>)[0]?.labels,
+    ).toEqual(["enhancement"]);
+
+    const ctx = await getRepoContext(runner, {
+      repo: "ghe.example.com/acme/demo",
+    });
+    expect(ctx.hostname).toBe("ghe.example.com");
+    expect(ctx.accounts).toEqual([
+      { host: "ghe.example.com", login: "alice", active: true },
+      { host: "github.com", login: "bob", active: false },
+    ]);
+    expect(JSON.stringify(ctx)).not.toContain("gho_secret_should_never_appear");
+  });
+
+  it("executes all ghwf_pr_review_action and PR lifecycle actions and blocks under GHWF_READ_ONLY=true", async () => {
+    const runGhText = vi.fn(async (args: readonly string[], opts) => {
+      if (args[0] === "pr" && args[1] === "view") {
+        return {
+          stdout: JSON.stringify({
+            number: 88,
+            url: "https://github.com/acme/demo/pull/88",
+            headRefOid: "abc123def",
+          }),
+          stderr: "",
+          exitCode: 0,
+        };
+      }
+      if (args[0] === "api" && args[1] === "-X" && args[2] === "POST") {
+        const body = JSON.parse(String(opts?.stdin ?? "{}"));
+        expect(body).toEqual({
+          body: "Check bounds here",
+          commit_id: "abc123def",
+          path: "src/index.ts",
+          line: 42,
+          side: "RIGHT",
+        });
+        return {
+          stdout: JSON.stringify({
+            id: 555,
+            html_url: "https://github.com/acme/demo/pull/88#discussion_r555",
+            path: "src/index.ts",
+            line: 42,
+            side: "RIGHT",
+            created_at: "2026-12-01T00:00:00Z",
+          }),
+          stderr: "",
+          exitCode: 0,
+        };
+      }
+      if (args[0] === "api" && args[1] === "graphql") {
+        const query = args.find((a) => a.startsWith("query=")) ?? "";
+        if (query.includes("addPullRequestReviewThreadReply")) {
+          return {
+            stdout: JSON.stringify({
+              data: {
+                addPullRequestReviewThreadReply: {
+                  comment: {
+                    id: "PRRC_9",
+                    url: "https://github.com/acme/demo/pull/88#r9",
+                    createdAt: "2026-12-01T00:00:00Z",
+                  },
+                },
+              },
+            }),
+            stderr: "",
+            exitCode: 0,
+          };
+        }
+        const mutationName = query.includes("unresolveReviewThread")
+          ? "unresolveReviewThread"
+          : "resolveReviewThread";
+        return {
+          stdout: JSON.stringify({
+            data: {
+              [mutationName]: {
+                thread: {
+                  id: "PRRT_1",
+                  isResolved: mutationName === "resolveReviewThread",
+                },
+              },
+            },
+          }),
+          stderr: "",
+          exitCode: 0,
+        };
+      }
+      return { stdout: "ok\n", stderr: "", exitCode: 0 };
+    });
+
+    const runner: GhRunner = {
+      runGhText,
+      runGhBuffer: vi.fn(),
+      runGitText: vi.fn(),
+    };
+
+    process.env.GHWF_READ_ONLY = "true";
+    await expect(
+      executePrReviewAction(runner, {
+        action: "create_inline_comment",
+        pr: "88",
+        path: "src/index.ts",
+        line: 42,
+        body: "Check bounds here",
+      }),
+    ).rejects.toThrowError(GhRunnerError);
+
+    process.env.GHWF_READ_ONLY = "false";
+    const createdInline = await executePrReviewAction(runner, {
+      action: "create_inline_comment",
+      pr: "88",
+      path: "src/index.ts",
+      line: 42,
+      body: "Check bounds here",
+    });
+    expect(createdInline.action).toBe("create_inline_comment");
+
+    const replied = await executePrReviewAction(runner, {
+      action: "reply_thread",
+      threadId: "PRRT_1",
+      body: "Fixed in latest commit.",
+    });
+    expect(replied.action).toBe("reply_thread");
+
+    const resolved = await executePrReviewAction(runner, {
+      action: "resolve_thread",
+      threadId: "PRRT_1",
+    });
+    expect((resolved.thread as { isResolved: boolean }).isResolved).toBe(true);
+
+    const unresolved = await executePrReviewAction(runner, {
+      action: "unresolve_thread",
+      threadId: "PRRT_1",
+    });
+    expect((unresolved.thread as { isResolved: boolean }).isResolved).toBe(
+      false,
+    );
+
+    const reviewed = await executePrReviewAction(runner, {
+      action: "submit_review",
+      pr: "88",
+      event: "APPROVE",
+      body: "LGTM",
+    });
+    expect(reviewed.action).toBe("submit_review");
+
+    await writePullRequest(runner, {
+      action: "merge",
+      pr: "88",
+      mergeMethod: "squash",
+      deleteBranch: true,
+      body: "Squash merge body",
+    });
+    expect(runGhText).toHaveBeenCalledWith(
+      ["pr", "merge", "88", "--squash", "--delete-branch", "--body-file", "-"],
+      { cwd: undefined, stdin: "Squash merge body" },
+    );
+
+    await writePullRequest(runner, { action: "ready", pr: "88" });
+    expect(runGhText).toHaveBeenCalledWith(["pr", "ready", "88"], {
+      cwd: undefined,
+    });
+
+    await writePullRequest(runner, {
+      action: "close",
+      pr: "88",
+      body: "Closing now",
+    });
+    expect(runGhText).toHaveBeenCalledWith(
+      ["pr", "close", "88", "--comment", "Closing now"],
+      { cwd: undefined },
+    );
   });
 });

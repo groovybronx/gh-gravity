@@ -10,6 +10,7 @@ tools:
     ghwf_pr_inspect,
     ghwf_pr_diff,
     ghwf_issue_search,
+    ghwf_security_alerts,
     ghwf_api_readonly,
   ]
 ---

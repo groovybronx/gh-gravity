@@ -6,6 +6,7 @@ import { registerCiTools } from "./tools/ci.js";
 import { registerIssueTools } from "./tools/issues.js";
 import { registerPrTools } from "./tools/pr.js";
 import { registerRepoTools } from "./tools/repo.js";
+import { registerSecurityTools } from "./tools/security.js";
 
 export function createGhGravityServer(): McpServer {
   const server = new McpServer({
@@ -18,6 +19,7 @@ export function createGhGravityServer(): McpServer {
   registerPrTools(server, runner);
   registerCiTools(server, runner);
   registerIssueTools(server, runner);
+  registerSecurityTools(server, runner);
   registerApiTools(server, runner);
 
   return server;
