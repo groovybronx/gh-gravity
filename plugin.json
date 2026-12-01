@@ -1,0 +1,15 @@
+{
+  "name": "gh-gravity",
+  "displayName": "GitHub Workflow (gh-gravity)",
+  "version": "0.1.0",
+  "logo": "assets/logo.svg",
+  "description": "Token-efficient GitHub workflow plugin powered by local gh CLI: inline PR review threads, filtered diffs, truncation-free CI log diagnostics, and PreToolUse safety guardrails.",
+  "author": {
+    "name": "Groovybronx"
+  },
+  "suggestedPrompts": [
+    "Inspect the current branch PR including unresolved inline review threads",
+    "Diagnose the latest failed GitHub Actions workflow run and explain the root cause",
+    "Create a clean pull request from the current branch changes"
+  ]
+}

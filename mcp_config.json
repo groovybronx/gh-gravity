@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "gh-gravity": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/server/dist/index.js"],
+      "env": {
+        "GHWF_READ_ONLY": "false",
+        "GHWF_TIMEOUT_MS": "30000"
+      }
+    }
+  }
+}
