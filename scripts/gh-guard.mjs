@@ -604,7 +604,11 @@ export function evaluateMcpWriteTool(toolName, args, securityLevel) {
   let targetTool = toolName;
   if (toolName === "call_mcp_tool" || toolName === "mcp_tool") {
     const serverName = args?.ServerName ?? args?.serverName;
-    if (serverName && serverName !== "gh-gravity") {
+    if (
+      typeof serverName === "string" &&
+      serverName !== "gh-gravity" &&
+      !serverName.endsWith("_gh-gravity")
+    ) {
       return { decision: "allow" };
     }
     targetTool = args?.ToolName ?? args?.toolName ?? args?.name ?? "";

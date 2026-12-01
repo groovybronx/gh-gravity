@@ -160,6 +160,28 @@ describe("gh-guard PreToolUse hook", () => {
     ).toBe("ask");
     expect(
       evaluateMcpWriteTool(
+        "call_mcp_tool",
+        {
+          ServerName: "gh-gravity_gh-gravity",
+          ToolName: "ghwf_issue_write",
+          Arguments: { action: "create" },
+        },
+        "force_ask",
+      ).decision,
+    ).toBe("force_ask");
+    expect(
+      evaluateMcpWriteTool(
+        "call_mcp_tool",
+        {
+          ServerName: "other_server",
+          ToolName: "ghwf_issue_write",
+          Arguments: { action: "create" },
+        },
+        "read_only",
+      ).decision,
+    ).toBe("allow");
+    expect(
+      evaluateMcpWriteTool(
         "ghwf_ci_action",
         { action: "rerun_failed" },
         "allow",

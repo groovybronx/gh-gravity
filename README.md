@@ -299,6 +299,13 @@ By default, `gh-gravity` uses **`"GHWF_SECURITY_LEVEL": "force_ask"`**, promptin
 
 _(Legacy `GHWF_READ_ONLY="true"` remains supported as a backward-compatible override for `"read_only"`.)_
 
+<p align="center">
+  <img src="docs/assets/security-force-ask-prompt.png" alt="PreToolUse force_ask confirmation prompt for ghwf_issue_write" width="760" />
+</p>
+<p align="center">
+  <em>Explicit <code>PreToolUse</code> confirmation prompt under <code>GHWF_SECURITY_LEVEL="force_ask"</code> (with "Always Allow" options disabled).</em>
+</p>
+
 ---
 
 ## 🧪 Testing & validation
