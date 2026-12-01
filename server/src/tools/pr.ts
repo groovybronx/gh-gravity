@@ -1298,7 +1298,7 @@ export function registerPrTools(server: McpServer, runner: GhRunner): void {
       inputSchema: PrReviewActionInputSchema,
       annotations: {
         readOnlyHint: false,
-        destructiveHint: false,
+        destructiveHint: true,
         openWorldHint: true,
       },
     },
@@ -1314,7 +1314,7 @@ export function registerPrTools(server: McpServer, runner: GhRunner): void {
       inputSchema: PrWriteInputSchema,
       annotations: {
         readOnlyHint: false,
-        destructiveHint: false,
+        destructiveHint: true,
         openWorldHint: true,
       },
     },

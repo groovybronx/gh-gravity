@@ -148,7 +148,9 @@ export async function runReadonlyApi(
       endpoint: cleanEndpoint,
       truncated,
       totalBytes: buf.byteLength,
-      body: truncated ? sliced : safeJsonOrString(sliced),
+      ...(truncated
+        ? { body: null, preview: sliced }
+        : { body: safeJsonOrString(sliced) }),
     };
   }
 
@@ -186,7 +188,12 @@ export async function runReadonlyApi(
     kind: "graphql",
     truncated,
     totalBytes: buf.byteLength,
-    data: truncated ? buf.subarray(0, input.maxBytes).toString("utf8") : data,
+    ...(truncated
+      ? {
+          data: null,
+          preview: buf.subarray(0, input.maxBytes).toString("utf8"),
+        }
+      : { data }),
   };
 }
 

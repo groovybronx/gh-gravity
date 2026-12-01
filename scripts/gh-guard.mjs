@@ -164,7 +164,7 @@ const GH_VALUE_FLAGS = new Set([
 
 /**
  * Tokenizes a shell command line into segments split by unquoted command separators
- * (`;`, `&&`, `||`, `|`, `\n`), preserving quoted strings safely.
+ * (`;`, `&&`, `||`, `&`, `|`, `\n`), preserving quoted strings safely.
  */
 export function splitShellSegments(commandLine) {
   const segments = [];
@@ -239,7 +239,7 @@ export function splitShellSegments(commandLine) {
       continue;
     }
 
-    if (ch === "|") {
+    if (ch === "&" || ch === "|") {
       pushSegment();
       continue;
     }

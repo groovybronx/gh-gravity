@@ -118,6 +118,15 @@ describe("gh-guard PreToolUse hook", () => {
     expect(evaluateRunCommand("gh --repo owner/repo pr view 10").decision).toBe(
       "allow",
     );
+    expect(
+      evaluateRunCommand("echo ok & gh pr close 123", "force_ask").decision,
+    ).toBe("force_ask");
+    expect(
+      evaluateRunCommand("gh pr view 1 & gh issue close 2", "ask").decision,
+    ).toBe("ask");
+    expect(
+      evaluateRunCommand("echo 'a & gh pr close 123'", "force_ask").decision,
+    ).toBe("allow");
   });
 
   it("enforces GHWF_SECURITY_LEVEL on MCP write tools and run_command", () => {
