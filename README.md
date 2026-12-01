@@ -228,7 +228,13 @@ gh auth status
 
 The MCP server is pre-bundled in [server/dist/index.cjs](server/dist/index.cjs) — **no `npm install` or build step required**.
 
-Clone the repository, validate, and install the plugin in Antigravity:
+Install directly from GitHub:
+
+```bash
+agy plugin install https://github.com/groovybronx/gh-gravity
+```
+
+Or clone the repository, validate, and install locally:
 
 ```bash
 git clone https://github.com/groovybronx/gh-gravity.git
