@@ -9,7 +9,7 @@ export interface ResolvedRepo {
 }
 
 const OWNER_REPO_REGEX =
-  /^(?:([a-zA-Z0-9.-]+)\/)?([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+)$/;
+  /^(?:([a-zA-Z0-9][a-zA-Z0-9.-]*)\/)?([a-zA-Z0-9_][a-zA-Z0-9_.-]*)\/([a-zA-Z0-9_][a-zA-Z0-9_.-]*)$/;
 
 /**
  * Extracts the hostname from an HTTPS or SSH git remote URL.

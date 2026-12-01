@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GhRunnerError, type GhRunner } from "../gh-runner.js";
+import { appendRepoFlag, assertSafeCliArg } from "../mcp-utils.js";
+import { runReadonlyApi, validateRestEndpoint } from "../tools/api.js";
 import { searchIssues, writeIssue } from "../tools/issues.js";
 import { getSecurityAlerts } from "../tools/security.js";
 
@@ -257,5 +259,34 @@ describe("Issues, Discussions, and Security Alerts tools", () => {
     expect(scanners.dependabot?.status).toBe("ok");
     expect(scanners.dependabot?.count).toBe(1);
     expect(scanners.secret_scanning?.status).toBe("disabled_or_forbidden");
+  });
+
+  it("blocks CLI flag injection and invalid endpoints/variables in shared helpers and api tool", async () => {
+    expect(() => assertSafeCliArg("--web", "pr")).toThrowError(GhRunnerError);
+    expect(() => appendRepoFlag([], "-R evil/repo")).toThrowError(
+      GhRunnerError,
+    );
+    expect(() => validateRestEndpoint("-XDELETE")).toThrowError(GhRunnerError);
+    expect(() => validateRestEndpoint("repos/acme/demo")).toThrowError(
+      GhRunnerError,
+    );
+    expect(() => validateRestEndpoint("/repos/acme/demo\nX")).toThrowError(
+      GhRunnerError,
+    );
+
+    const runner: GhRunner = {
+      runGhText: vi.fn(),
+      runGhBuffer: vi.fn(),
+      runGitText: vi.fn(),
+    };
+    await expect(
+      runReadonlyApi(runner, {
+        kind: "graphql",
+        query: "query { viewer { login } }",
+        variables: { query: "mutation { evil }" },
+        paginate: false,
+        maxBytes: 32768,
+      }),
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
   });
 });
