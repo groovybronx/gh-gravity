@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.0](https://github.com/groovybronx/gh-gravity/compare/gh-gravity-v0.3.2...gh-gravity-v1.0.0) (2026-12-01)
+
+
+### Miscellaneous Chores
+
+* release 1.0.0 ([92cd92a](https://github.com/groovybronx/gh-gravity/commit/92cd92a650f4cf49553555d4a9f6364b2bbf3838))
+
 ## [0.3.2](https://github.com/groovybronx/gh-gravity/compare/gh-gravity-v0.3.1...gh-gravity-v0.3.2) (2026-12-01)
 
 
