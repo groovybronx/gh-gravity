@@ -641,7 +641,7 @@ export function registerIssueTools(server: McpServer, runner: GhRunner): void {
       inputSchema: IssueWriteInputSchema,
       annotations: {
         readOnlyHint: false,
-        destructiveHint: false,
+        destructiveHint: true,
         openWorldHint: true,
       },
     },

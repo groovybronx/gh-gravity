@@ -328,6 +328,97 @@ function extractErrorFocusedExcerpt(
   };
 }
 
+function getDeclaredZipEntrySize(entry: JSZip.JSZipObject): number | null {
+  const internal = entry as unknown as {
+    _data?: { uncompressedSize?: unknown };
+  };
+  const size = internal._data?.uncompressedSize;
+  return typeof size === "number" && Number.isFinite(size) && size >= 0
+    ? size
+    : null;
+}
+
+async function readZipEntryBounded(
+  entry: JSZip.JSZipObject,
+  maxEntryBytes: number,
+  maxRemainingTotalBytes: number,
+): Promise<Buffer> {
+  const declaredSize = getDeclaredZipEntrySize(entry);
+  if (declaredSize !== null && declaredSize > maxEntryBytes) {
+    throw new GhRunnerError(
+      "OUTPUT_TOO_LARGE",
+      `Log entry '${entry.name}' declared uncompressed size (${declaredSize} bytes) exceeds ${maxEntryBytes} bytes.`,
+      "Narrow the query with 'jobNameFilter'.",
+    );
+  }
+  if (declaredSize !== null && declaredSize > maxRemainingTotalBytes) {
+    throw new GhRunnerError(
+      "OUTPUT_TOO_LARGE",
+      `Total uncompressed log size would exceed ${MAX_TOTAL_UNCOMPRESSED_BYTES} bytes.`,
+      "Narrow the query with 'jobNameFilter'.",
+    );
+  }
+
+  return await new Promise<Buffer>((resolve, reject) => {
+    const stream = entry.nodeStream("nodebuffer");
+    const chunks: Buffer[] = [];
+    let bytesRead = 0;
+    let settled = false;
+
+    const fail = (err: Error) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      if ("destroy" in stream && typeof stream.destroy === "function") {
+        stream.destroy();
+      }
+      reject(err);
+    };
+
+    stream.on("data", (chunk: Buffer | Uint8Array) => {
+      if (settled) {
+        return;
+      }
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      bytesRead += buf.byteLength;
+      if (bytesRead > maxEntryBytes) {
+        fail(
+          new GhRunnerError(
+            "OUTPUT_TOO_LARGE",
+            `Log entry '${entry.name}' uncompressed size exceeds ${maxEntryBytes} bytes.`,
+            "Narrow the query with 'jobNameFilter'.",
+          ),
+        );
+        return;
+      }
+      if (bytesRead > maxRemainingTotalBytes) {
+        fail(
+          new GhRunnerError(
+            "OUTPUT_TOO_LARGE",
+            `Total uncompressed log size exceeded ${MAX_TOTAL_UNCOMPRESSED_BYTES} bytes.`,
+            "Narrow the query with 'jobNameFilter'.",
+          ),
+        );
+        return;
+      }
+      chunks.push(buf);
+    });
+
+    stream.on("error", (err: unknown) => {
+      fail(err instanceof Error ? err : new Error(String(err)));
+    });
+
+    stream.on("end", () => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      resolve(Buffer.concat(chunks, bytesRead));
+    });
+  });
+}
+
 export async function extractFailedLogsFromZip(
   zipBuffer: Buffer,
   targetJobs: readonly ActionJob[],
@@ -390,22 +481,14 @@ export async function extractFailedLogsFromZip(
   let totalUncompressedBytes = 0;
   const segments: ExtractedLogSegment[] = [];
   for (const entry of matched) {
-    const rawBuffer = await entry.async("nodebuffer");
-    if (rawBuffer.byteLength > MAX_ENTRY_UNCOMPRESSED_BYTES) {
-      throw new GhRunnerError(
-        "OUTPUT_TOO_LARGE",
-        `Log entry '${entry.name}' uncompressed size (${rawBuffer.byteLength} bytes) exceeds ${MAX_ENTRY_UNCOMPRESSED_BYTES} bytes.`,
-        "Narrow the query with 'jobNameFilter'.",
-      );
-    }
+    const remainingBudget =
+      MAX_TOTAL_UNCOMPRESSED_BYTES - totalUncompressedBytes;
+    const rawBuffer = await readZipEntryBounded(
+      entry,
+      MAX_ENTRY_UNCOMPRESSED_BYTES,
+      remainingBudget,
+    );
     totalUncompressedBytes += rawBuffer.byteLength;
-    if (totalUncompressedBytes > MAX_TOTAL_UNCOMPRESSED_BYTES) {
-      throw new GhRunnerError(
-        "OUTPUT_TOO_LARGE",
-        `Total uncompressed log size exceeded ${MAX_TOTAL_UNCOMPRESSED_BYTES} bytes.`,
-        "Narrow the query with 'jobNameFilter'.",
-      );
-    }
     const rawText = rawBuffer.toString("utf8");
     const cleaned = stripAnsi(rawText);
     const lines = cleaned.split(/\r?\n/);
@@ -740,7 +823,7 @@ export function registerCiTools(server: McpServer, runner: GhRunner): void {
       inputSchema: CiActionInputSchema,
       annotations: {
         readOnlyHint: false,
-        destructiveHint: false,
+        destructiveHint: true,
         openWorldHint: true,
       },
     },

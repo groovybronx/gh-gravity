@@ -357,4 +357,17 @@ describe("ghwf_ci_logs raw ZIP extraction", () => {
       extractFailedLogsFromZip(zipBuffer, [], { tailLines: 50 }),
     ).rejects.toMatchObject({ code: "OUTPUT_TOO_LARGE" });
   });
+
+  it("rejects oversized ZIP entries without full decompression", async () => {
+    const zip = new JSZip();
+    zip.file("huge.txt", Buffer.alloc(21 * 1024 * 1024, "a"));
+    const zipBuffer = await zip.generateAsync({
+      type: "nodebuffer",
+      compression: "DEFLATE",
+    });
+
+    await expect(
+      extractFailedLogsFromZip(zipBuffer, [], { tailLines: 50 }),
+    ).rejects.toMatchObject({ code: "OUTPUT_TOO_LARGE" });
+  });
 });
