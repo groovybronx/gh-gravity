@@ -7,7 +7,7 @@
   "description": "Token-efficient MCP server wrapping GitHub CLI (gh) for the gh-gravity Antigravity plugin",
   "main": "dist/index.cjs",
   "scripts": {
-    "build": "esbuild src/index.ts --bundle --platform=node --target=node20 --format=cjs --outfile=dist/index.cjs",
+    "build": "esbuild src/index.ts --bundle --platform=node --target=node20 --format=cjs --minify --outfile=dist/index.cjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
   },
