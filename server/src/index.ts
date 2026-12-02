@@ -1,6 +1,5 @@
 import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { createGhRunner } from "./gh-runner.js";
@@ -13,9 +12,7 @@ import { registerSecurityTools } from "./tools/security.js";
 
 function readServerVersion(): string {
   const currentDir =
-    typeof __dirname === "string"
-      ? __dirname
-      : dirname(fileURLToPath(import.meta.url));
+    typeof __dirname === "string" ? __dirname : resolve(process.cwd(), "src");
   const packageJsonPath = resolve(currentDir, "../package.json");
   const raw = readFileSync(packageJsonPath, "utf8");
   const parsed = JSON.parse(raw) as { version?: unknown };

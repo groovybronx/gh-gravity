@@ -213,4 +213,40 @@ describe("gh-guard PreToolUse hook", () => {
       ).decision,
     ).toBe("force_ask");
   });
+
+  it("blocks shell/quote/graphql/wrapper bypasses and enforces read_only on run_command", () => {
+    expect(evaluateRunCommand(`echo "' $(gh auth token) '"`).decision).toBe(
+      "deny",
+    );
+    expect(evaluateRunCommand("(gh auth token)").decision).toBe("deny");
+    expect(evaluateRunCommand('env -S "gh auth token"').decision).toBe("deny");
+    expect(evaluateRunCommand('bash -xc "gh auth token"').decision).toBe(
+      "deny",
+    );
+    expect(
+      evaluateRunCommand(
+        "gh api graphql -f query='mutation { addComment(input:{}) { clientMutationId } }'",
+      ).decision,
+    ).toBe("ask");
+    expect(
+      evaluateRunCommand(
+        "gh api graphql -f query='mutation { addComment(input:{}) { clientMutationId } }'",
+        "read_only",
+      ).decision,
+    ).toBe("deny");
+    expect(
+      evaluateRunCommand("gh api graphql -f query='query { viewer { login } }'")
+        .decision,
+    ).toBe("allow");
+    expect(evaluateRunCommand("gh pr merge 1", "read_only").decision).toBe(
+      "deny",
+    );
+    expect(
+      evaluateMcpWriteTool(
+        "gh-gravity_ghwf_pr_write",
+        { action: "merge" },
+        "force_ask",
+      ).decision,
+    ).toBe("force_ask");
+  });
 });

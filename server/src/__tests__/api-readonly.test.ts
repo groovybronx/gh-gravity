@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import type { GhRunner } from "../gh-runner.js";
-import { runReadonlyApi } from "../tools/api.js";
+import { GhRunnerError, type GhRunner } from "../gh-runner.js";
+import { sliceUtf8Safe } from "../mcp-utils.js";
+import {
+  assertReadOnlyGraphQl,
+  runReadonlyApi,
+  validateRestEndpoint,
+} from "../tools/api.js";
 
 function createMockRunner(stdout: string): GhRunner {
   return {
@@ -9,6 +14,7 @@ function createMockRunner(stdout: string): GhRunner {
       stderr: "",
       exitCode: 0,
     }),
+    runGhBuffer: vi.fn(),
     runGitText: vi.fn(),
   };
 }
@@ -54,5 +60,35 @@ describe("ghwf_api_readonly", () => {
     });
     expect(typeof res.preview).toBe("string");
     expect(Buffer.byteLength(res.preview as string, "utf8")).toBe(100);
+  });
+
+  it("blocks GraphQL mutation bypasses (# in string, comma separator) while allowing field aliases", () => {
+    expect(() =>
+      assertReadOnlyGraphQl(
+        'query { node(id: "a#") { id } }\nmutation { addComment(input:{subjectId:"x",body:"y"}) { clientMutationId } }',
+      ),
+    ).toThrowError(GhRunnerError);
+
+    expect(() =>
+      assertReadOnlyGraphQl("query { viewer { login } },mutation { x }"),
+    ).toThrowError(GhRunnerError);
+
+    expect(() =>
+      assertReadOnlyGraphQl("query { viewer { mutation: login } }"),
+    ).not.toThrow();
+  });
+
+  it("rejects protocol-relative // and encoded traversal in REST endpoints and slices UTF-8 safely", () => {
+    expect(() => validateRestEndpoint("//evil.com/repos")).toThrowError(
+      GhRunnerError,
+    );
+    expect(() => validateRestEndpoint("/repos/%2e%2e/secret")).toThrowError(
+      GhRunnerError,
+    );
+
+    const buf = Buffer.from("abc🚀def", "utf8"); // 🚀 is 4 bytes (bytes 3..6)
+    const sliced = sliceUtf8Safe(buf, 5);
+    expect(sliced).toBe("abc");
+    expect(sliced).not.toContain("\uFFFD");
   });
 });

@@ -116,6 +116,8 @@ const WRAPPER_COMMANDS = new Set([
   "nice",
   "timeout",
   "xargs",
+  "exec",
+  "eval",
 ]);
 const SHELL_COMMANDS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
 
@@ -223,12 +225,12 @@ export function splitShellSegments(commandLine) {
       continue;
     }
 
-    if (ch === "'" || ch === '"') {
+    if (quote === null && (ch === "'" || ch === '"')) {
       quote = ch;
       continue;
     }
 
-    if (ch === ";" || ch === "\n") {
+    if (ch === ";" || ch === "\n" || ch === "(" || ch === ")") {
       pushSegment();
       continue;
     }
@@ -260,7 +262,7 @@ function unwrapCommandSegment(segment) {
   let idx = 0;
   while (idx < segment.length) {
     const tok = segment[idx];
-    if (ENV_ASSIGNMENT_RE.test(tok)) {
+    if (tok === "{" || tok === "}" || ENV_ASSIGNMENT_RE.test(tok)) {
       idx += 1;
       continue;
     }
@@ -300,20 +302,47 @@ function unwrapCommandSegment(segment) {
 }
 
 function extractInlineShellScripts(segment) {
+  const scripts = [];
+
+  // Handle `env -S "..."` / `env --split-string="..."` and `eval "..."`
+  for (let i = 0; i < segment.length; i += 1) {
+    const tok = segment[i];
+    const base = tok.split("/").pop();
+    if (base === "env") {
+      for (let j = i + 1; j < segment.length; j += 1) {
+        const arg = segment[j];
+        if (arg === "--") break;
+        if ((arg === "-S" || arg === "--split-string") && segment[j + 1]) {
+          scripts.push(segment[j + 1]);
+          break;
+        }
+        if (arg.startsWith("--split-string=")) {
+          scripts.push(arg.slice("--split-string=".length));
+          break;
+        }
+      }
+    } else if (base === "eval" && segment.length > i + 1) {
+      scripts.push(segment.slice(i + 1).join(" "));
+      break;
+    }
+  }
+
   const unwrapped = unwrapCommandSegment(segment);
   if (unwrapped.length === 0) {
-    return [];
+    return scripts;
   }
+
   const base = unwrapped[0].split("/").pop();
   if (!SHELL_COMMANDS.has(base)) {
-    return [];
+    return scripts;
   }
-  const scripts = [];
   for (let i = 1; i < unwrapped.length; i += 1) {
     const arg = unwrapped[i];
-    if (arg === "-c" || arg === "-lc" || arg === "-ec") {
-      if (unwrapped[i + 1]) {
-        scripts.push(unwrapped[i + 1]);
+    if (/^-[a-zA-Z]*c[a-zA-Z]*$/.test(arg)) {
+      const next = unwrapped[i + 1];
+      const script = next === "--" ? unwrapped[i + 2] : next;
+      if (script) {
+        scripts.push(script);
       }
       break;
     }
@@ -426,7 +455,7 @@ export function extractSubshellCommands(commandLine) {
       quote = null;
       continue;
     }
-    if (ch === "'" || ch === '"') {
+    if (quote === null && (ch === "'" || ch === '"')) {
       quote = ch;
       continue;
     }
@@ -483,6 +512,40 @@ export function extractSubshellCommands(commandLine) {
   }
 
   return nested;
+}
+
+function hasGraphQlMutation(ghArgs) {
+  if (ghArgs.some((arg) => arg === "--input" || arg.startsWith("--input="))) {
+    return true;
+  }
+  for (let i = 0; i < ghArgs.length; i += 1) {
+    const arg = ghArgs[i];
+    let queryVal = "";
+    if (
+      (arg === "-f" ||
+        arg === "-F" ||
+        arg === "--field" ||
+        arg === "--raw-field") &&
+      ghArgs[i + 1]?.startsWith("query=")
+    ) {
+      queryVal = ghArgs[i + 1].slice("query=".length);
+    } else if (
+      arg.startsWith("--field=query=") ||
+      arg.startsWith("--raw-field=query=")
+    ) {
+      queryVal = arg.slice(arg.indexOf("query=") + "query=".length);
+    }
+    if (queryVal) {
+      const stripped = queryVal.replace(
+        /"""(?:\\.|[\s\S])*?"""|"(?:\\.|[^"\\\r\n])*"|#[^\r\n]*/g,
+        " ",
+      );
+      if (/(^|[}\s;,])(mutation|subscription)\b/i.test(stripped)) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 /**
@@ -554,6 +617,9 @@ export function evaluateRunCommand(commandLine, securityLevel = "ask") {
 
       if (method && method !== "GET") {
         askReason = `Raw 'gh api -X ${method}' mutation detected. Prefer ghwf_pr_review_action or ghwf_pr_write when applicable, or confirm this mutation.`;
+      } else if (secondary === "graphql" && hasGraphQlMutation(ghArgs)) {
+        askReason =
+          "Raw 'gh api graphql' mutation or subscription detected. Prefer ghwf_pr_review_action / ghwf_pr_write, or confirm before mutating GitHub state.";
       } else if (
         !method &&
         secondary !== "graphql" &&
@@ -588,6 +654,12 @@ export function evaluateRunCommand(commandLine, securityLevel = "ask") {
   }
 
   if (askReason) {
+    if (securityLevel === "read_only") {
+      return {
+        decision: "deny",
+        reason: `${askReason} (Blocked because GHWF_SECURITY_LEVEL is 'read_only'.)`,
+      };
+    }
     return {
       decision: securityLevel === "force_ask" ? "force_ask" : "ask",
       reason: askReason,
@@ -614,9 +686,13 @@ export function evaluateMcpWriteTool(toolName, args, securityLevel) {
     targetTool = args?.ToolName ?? args?.toolName ?? args?.name ?? "";
   }
 
-  if (!MCP_WRITE_TOOLS.has(targetTool)) {
+  const matchedWriteTool = MCP_WRITE_TOOLS.has(targetTool)
+    ? targetTool
+    : [...MCP_WRITE_TOOLS].find((t) => targetTool.endsWith(`_${t}`));
+  if (!matchedWriteTool) {
     return { decision: "allow" };
   }
+  targetTool = matchedWriteTool;
 
   const innerArgs =
     toolName === "call_mcp_tool" || toolName === "mcp_tool"
