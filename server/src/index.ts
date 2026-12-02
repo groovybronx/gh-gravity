@@ -7,6 +7,7 @@ import { registerApiTools } from "./tools/api.js";
 import { registerCiTools } from "./tools/ci.js";
 import { registerIssueTools } from "./tools/issues.js";
 import { registerPrTools } from "./tools/pr.js";
+import { registerRepoExploreTools } from "./tools/repo-explore.js";
 import { registerRepoTools } from "./tools/repo.js";
 import { registerSecurityTools } from "./tools/security.js";
 
@@ -30,6 +31,7 @@ export function createGhGravityServer(): McpServer {
 
   const runner = createGhRunner();
   registerRepoTools(server, runner);
+  registerRepoExploreTools(server, runner);
   registerPrTools(server, runner);
   registerCiTools(server, runner);
   registerIssueTools(server, runner);

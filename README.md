@@ -18,7 +18,7 @@
 
 `gh-gravity` is a Google Antigravity plugin that gives your AI coding agent a focused way to work with GitHub. It helps with pull request reviews, CI diagnostics, issues and discussions, and repository security alerts—while reducing unnecessary context and providing configurable controls for write operations.
 
-It runs locally, uses your existing GitHub CLI authentication, and provides 11 composite MCP tools alongside `PreToolUse` safety hooks.
+It runs locally, uses your existing GitHub CLI authentication, and provides 12 composite MCP tools alongside `PreToolUse` safety hooks.
 
 <div align="center">
   <img src="docs/assets/demo.gif" alt="gh-gravity workflow demo: pull request review and CI diagnostics" width="840" />
@@ -110,12 +110,12 @@ Security alert inspection is read-only.
 
 Set `GHWF_SECURITY_LEVEL` in [`mcp_config.json`](mcp_config.json):
 
-| Level | Read operations | MCP write operations | Intended use |
-| :-- | :-- | :-- | :-- |
-| `force_ask` (default) | Allowed | Prompts for every write; ignores the “Always Allow” cache | Human approval for each mutation |
-| `read_only` | Allowed | Hard-blocked (`READ_ONLY_BLOCKED` and `PreToolUse` deny) | Auditing and triage of untrusted repositories |
-| `ask` | Allowed | Prompts and respects the “Always Allow” cache | Trusted repositories with session approvals |
-| `allow` | Allowed | Allowed without a prompt | Controlled or sandboxed automation |
+| Level                 | Read operations | MCP write operations                                      | Intended use                                  |
+| :-------------------- | :-------------- | :-------------------------------------------------------- | :-------------------------------------------- |
+| `force_ask` (default) | Allowed         | Prompts for every write; ignores the “Always Allow” cache | Human approval for each mutation              |
+| `read_only`           | Allowed         | Hard-blocked (`READ_ONLY_BLOCKED` and `PreToolUse` deny)  | Auditing and triage of untrusted repositories |
+| `ask`                 | Allowed         | Prompts and respects the “Always Allow” cache             | Trusted repositories with session approvals   |
+| `allow`               | Allowed         | Allowed without a prompt                                  | Controlled or sandboxed automation            |
 
 Unknown values fall back to `read_only`. The legacy `GHWF_READ_ONLY="true"` setting is also supported.
 
@@ -143,11 +143,11 @@ These controls are permission checks for supported operations; they are not a ge
 
 The benchmark suite measured the following payload reductions in specific scenarios compared with the corresponding raw GitHub CLI workflows:
 
-| Scenario | Measured payload reduction |
-| :-- | --: |
-| Small pull request | **83.0%** |
-| Large pull request (`cli/cli#14952`) | **88.9%** |
-| Large CI failure (22 jobs, `vitest#46571308881`) | **77.3%** |
+| Scenario                                         | Measured payload reduction |
+| :----------------------------------------------- | -------------------------: |
+| Small pull request                               |                  **83.0%** |
+| Large pull request (`cli/cli#14952`)             |                  **88.9%** |
+| Large CI failure (22 jobs, `vitest#46571308881`) |                  **77.3%** |
 
 ![Payload volume sent to the agent](docs/assets/chart-volume.png)
 
@@ -163,32 +163,32 @@ These results describe the documented test scenarios, not universal performance 
 
 ## MCP tools
 
-The plugin exposes 11 composite tools focused on common GitHub workflows:
+The plugin exposes 12 composite tools focused on common GitHub workflows:
 
-| Tool | Purpose | Write control |
-| :-- | :-- | :-- |
-| `ghwf_repo_context` | Repository, branch, remote, and active PR discovery | Read-only |
-| `ghwf_pr_inspect` | PR listing, metadata, reviews, and inline threads | Read-only |
-| `ghwf_pr_diff` | Summary and noise-filtered PR diffs | Read-only |
-| `ghwf_ci_logs` | Workflow discovery, failed jobs, and CI diagnostics | Read-only |
-| `ghwf_ci_action` | Rerun, cancel, and dispatch workflows | `GHWF_SECURITY_LEVEL` |
-| `ghwf_issue_search` | Issue and discussion discovery | Read-only |
-| `ghwf_issue_write` | Create, update, and manage issues | `GHWF_SECURITY_LEVEL` |
-| `ghwf_pr_review_action` | Inline comments, replies, resolutions, and reviews | `GHWF_SECURITY_LEVEL` |
-| `ghwf_pr_write` | PR creation and lifecycle management | `GHWF_SECURITY_LEVEL` |
-| `ghwf_security_alerts` | Code Scanning, Dependabot, and Secret Scanning inspection | Read-only |
-| `ghwf_api_readonly` | Bounded read-only REST (`GET`) and GraphQL query access | Read-only |
+| Tool                    | Purpose                                                   | Write control         |
+| :---------------------- | :-------------------------------------------------------- | :-------------------- |
+| `ghwf_repo_context`     | Repository, branch, remote, and active PR discovery       | Read-only             |
+| `ghwf_pr_inspect`       | PR listing, metadata, reviews, and inline threads         | Read-only             |
+| `ghwf_pr_diff`          | Summary and noise-filtered PR diffs                       | Read-only             |
+| `ghwf_ci_logs`          | Workflow discovery, failed jobs, and CI diagnostics       | Read-only             |
+| `ghwf_ci_action`        | Rerun, cancel, and dispatch workflows                     | `GHWF_SECURITY_LEVEL` |
+| `ghwf_issue_search`     | Issue and discussion discovery                            | Read-only             |
+| `ghwf_issue_write`      | Create, update, and manage issues                         | `GHWF_SECURITY_LEVEL` |
+| `ghwf_pr_review_action` | Inline comments, replies, resolutions, and reviews        | `GHWF_SECURITY_LEVEL` |
+| `ghwf_pr_write`         | PR creation and lifecycle management                      | `GHWF_SECURITY_LEVEL` |
+| `ghwf_security_alerts`  | Code Scanning, Dependabot, and Secret Scanning inspection | Read-only             |
+| `ghwf_api_readonly`     | Bounded read-only REST (`GET`) and GraphQL query access   | Read-only             |
 
 ## Skills and subagent
 
 Detailed workflows are loaded on demand:
 
-| Component | Type | Purpose |
-| :-- | :-- | :-- |
-| [`/pr-review`](skills/pr-review/SKILL.md) | Skill | Structured PR review, diff analysis, and unresolved inline threads |
-| [`/fix-ci`](skills/fix-ci/SKILL.md) | Skill | Investigates failed Actions workflows using raw ZIP logs |
-| [`/pr-create`](skills/pr-create/SKILL.md) | Skill | Drafts and opens PRs using repository templates and standard input |
-| [`pr-reviewer`](agents/pr-reviewer.md) | Subagent | Read-only specialist for isolated, in-depth PR reviews |
+| Component                                 | Type     | Purpose                                                            |
+| :---------------------------------------- | :------- | :----------------------------------------------------------------- |
+| [`/pr-review`](skills/pr-review/SKILL.md) | Skill    | Structured PR review, diff analysis, and unresolved inline threads |
+| [`/fix-ci`](skills/fix-ci/SKILL.md)       | Skill    | Investigates failed Actions workflows using raw ZIP logs           |
+| [`/pr-create`](skills/pr-create/SKILL.md) | Skill    | Drafts and opens PRs using repository templates and standard input |
+| [`pr-reviewer`](agents/pr-reviewer.md)    | Subagent | Read-only specialist for isolated, in-depth PR reviews             |
 
 Invoke a skill in Antigravity with:
 
@@ -217,10 +217,10 @@ The MCP server configuration is defined in [`mcp_config.json`](mcp_config.json) 
 }
 ```
 
-| Variable | Default | Description |
-| :-- | :-- | :-- |
-| `GHWF_SECURITY_LEVEL` | `force_ask` | Write authorization: `read_only`, `force_ask`, `ask`, or `allow` |
-| `GHWF_TIMEOUT_MS` | `30000` | Maximum execution time in milliseconds for GitHub CLI and Git subprocesses |
+| Variable              | Default     | Description                                                                |
+| :-------------------- | :---------- | :------------------------------------------------------------------------- |
+| `GHWF_SECURITY_LEVEL` | `force_ask` | Write authorization: `read_only`, `force_ask`, `ask`, or `allow`           |
+| `GHWF_TIMEOUT_MS`     | `30000`     | Maximum execution time in milliseconds for GitHub CLI and Git subprocesses |
 
 ## Development
 
