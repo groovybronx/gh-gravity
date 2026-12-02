@@ -47,13 +47,81 @@ const ApiReadonlyInputSchema = z.object({
     .describe("Maximum UTF-8 bytes returned in response."),
 });
 
+export function stripGraphQlStringsAndComments(query: string): string {
+  let out = "";
+  let i = 0;
+  const len = query.length;
+
+  while (i < len) {
+    const ch = query[i]!;
+
+    if (ch === "#") {
+      out += " ";
+      i += 1;
+      while (i < len && query[i] !== "\n" && query[i] !== "\r") {
+        i += 1;
+      }
+      continue;
+    }
+
+    if (ch === '"' && query[i + 1] === '"' && query[i + 2] === '"') {
+      out += " ";
+      i += 3;
+      while (i < len) {
+        if (
+          query[i] === "\\" &&
+          query[i + 1] === '"' &&
+          query[i + 2] === '"' &&
+          query[i + 3] === '"'
+        ) {
+          i += 4;
+          continue;
+        }
+        if (query[i] === '"' && query[i + 1] === '"' && query[i + 2] === '"') {
+          i += 3;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      out += " ";
+      i += 1;
+      while (i < len) {
+        const c = query[i]!;
+        if (c === "\\") {
+          if (i + 1 < len && query[i + 1] !== "\n" && query[i + 1] !== "\r") {
+            i += 2;
+          } else {
+            i += 1;
+          }
+          continue;
+        }
+        if (c === '"') {
+          i += 1;
+          break;
+        }
+        if (c === "\n" || c === "\r") {
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+
+    out += ch;
+    i += 1;
+  }
+
+  return out;
+}
+
 export function assertReadOnlyGraphQl(query: string): void {
-  // Strip block strings, single-line strings, and # comments in a single left-to-right pass
-  // so `#` inside a string literal cannot eat the closing quote and hide a mutation.
-  const stripped = query.replace(
-    /"""(?:\\.|[\s\S])*?"""|"(?:\\.|[^"\\\r\n])*"|#[^\r\n]*/g,
-    " ",
-  );
+  // Strip block strings, single-line strings, and # comments in a linear O(n) pass
+  // without backtracking regexes (preventing ReDoS on unterminated `"""\a\a...` inputs).
+  const stripped = stripGraphQlStringsAndComments(query);
 
   let braceDepth = 0;
   let parenDepth = 0;

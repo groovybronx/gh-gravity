@@ -514,6 +514,116 @@ export function extractSubshellCommands(commandLine) {
   return nested;
 }
 
+function stripGraphQlStringsAndComments(query) {
+  let out = "";
+  let i = 0;
+  const len = query.length;
+
+  while (i < len) {
+    const ch = query[i];
+
+    if (ch === "#") {
+      out += " ";
+      i += 1;
+      while (i < len && query[i] !== "\n" && query[i] !== "\r") {
+        i += 1;
+      }
+      continue;
+    }
+
+    if (ch === '"' && query[i + 1] === '"' && query[i + 2] === '"') {
+      out += " ";
+      i += 3;
+      while (i < len) {
+        if (
+          query[i] === "\\" &&
+          query[i + 1] === '"' &&
+          query[i + 2] === '"' &&
+          query[i + 3] === '"'
+        ) {
+          i += 4;
+          continue;
+        }
+        if (query[i] === '"' && query[i + 1] === '"' && query[i + 2] === '"') {
+          i += 3;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      out += " ";
+      i += 1;
+      while (i < len) {
+        const c = query[i];
+        if (c === "\\") {
+          if (i + 1 < len && query[i + 1] !== "\n" && query[i + 1] !== "\r") {
+            i += 2;
+          } else {
+            i += 1;
+          }
+          continue;
+        }
+        if (c === '"') {
+          i += 1;
+          break;
+        }
+        if (c === "\n" || c === "\r") {
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+
+    out += ch;
+    i += 1;
+  }
+
+  return out;
+}
+
+function containsTopLevelGraphQlMutation(query) {
+  const stripped = stripGraphQlStringsAndComments(query);
+  let braceDepth = 0;
+  let parenDepth = 0;
+
+  for (let i = 0; i < stripped.length; i += 1) {
+    const ch = stripped[i];
+    if (ch === "{") {
+      braceDepth += 1;
+      continue;
+    }
+    if (ch === "}") {
+      braceDepth = Math.max(0, braceDepth - 1);
+      continue;
+    }
+    if (ch === "(") {
+      parenDepth += 1;
+      continue;
+    }
+    if (ch === ")") {
+      parenDepth = Math.max(0, parenDepth - 1);
+      continue;
+    }
+    if (braceDepth === 0 && parenDepth === 0 && /[A-Za-z_]/.test(ch)) {
+      let end = i + 1;
+      while (end < stripped.length && /[A-Za-z0-9_]/.test(stripped[end])) {
+        end += 1;
+      }
+      const word = stripped.slice(i, end).toLowerCase();
+      if (word === "mutation" || word === "subscription") {
+        return true;
+      }
+      i = end - 1;
+    }
+  }
+
+  return false;
+}
+
 function hasGraphQlMutation(ghArgs) {
   if (ghArgs.some((arg) => arg === "--input" || arg.startsWith("--input="))) {
     return true;
@@ -535,14 +645,8 @@ function hasGraphQlMutation(ghArgs) {
     ) {
       queryVal = arg.slice(arg.indexOf("query=") + "query=".length);
     }
-    if (queryVal) {
-      const stripped = queryVal.replace(
-        /"""(?:\\.|[\s\S])*?"""|"(?:\\.|[^"\\\r\n])*"|#[^\r\n]*/g,
-        " ",
-      );
-      if (/(^|[}\s;,])(mutation|subscription)\b/i.test(stripped)) {
-        return true;
-      }
+    if (queryVal && containsTopLevelGraphQlMutation(queryVal)) {
+      return true;
     }
   }
   return false;

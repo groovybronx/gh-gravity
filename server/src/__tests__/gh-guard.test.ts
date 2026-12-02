@@ -248,5 +248,18 @@ describe("gh-guard PreToolUse hook", () => {
         "force_ask",
       ).decision,
     ).toBe("force_ask");
+
+    // Field alias inside query is not a top-level mutation
+    expect(
+      evaluateRunCommand(
+        "gh api graphql -f query='query { viewer { mutation: login } }'",
+      ).decision,
+    ).toBe("allow");
+
+    // Regression test for CodeQL js/redos on unterminated `"""\a\a...` inputs
+    const start = Date.now();
+    const pathologicalCmd = `gh api graphql -f 'query="""${"\\a".repeat(25_000)}'`;
+    expect(evaluateRunCommand(pathologicalCmd).decision).toBe("allow");
+    expect(Date.now() - start).toBeLessThan(200);
   });
 });

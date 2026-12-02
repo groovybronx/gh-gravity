@@ -76,6 +76,18 @@ describe("ghwf_api_readonly", () => {
     expect(() =>
       assertReadOnlyGraphQl("query { viewer { mutation: login } }"),
     ).not.toThrow();
+
+    expect(() =>
+      assertReadOnlyGraphQl(
+        'query { node(id: """a\\"""still-inside""") { id } } mutation { x }',
+      ),
+    ).toThrowError(GhRunnerError);
+
+    // Regression test for CodeQL js/redos on unterminated `"""\a\a...` inputs
+    const start = Date.now();
+    const pathological = `"""${"\\a".repeat(25_000)}`;
+    expect(() => assertReadOnlyGraphQl(pathological)).not.toThrow();
+    expect(Date.now() - start).toBeLessThan(200);
   });
 
   it("rejects protocol-relative // and encoded traversal in REST endpoints and slices UTF-8 safely", () => {
