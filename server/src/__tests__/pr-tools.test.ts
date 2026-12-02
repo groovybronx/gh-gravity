@@ -146,7 +146,7 @@ describe("PR and API tools", () => {
       "export const a = 1;",
     );
 
-    const runGhText = vi.fn(async () => ({
+    const runGhText = vi.fn(async (_args: readonly string[]) => ({
       stdout: sampleDiff,
       stderr: "",
       exitCode: 0,
@@ -677,5 +677,102 @@ describe("PR and API tools", () => {
       ["pr", "close", "88", "--comment", "Closing now"],
       { cwd: undefined },
     );
+  });
+
+  it("handles unauthenticated getRepoContext, quoted diff paths, and GHES --hostname", async () => {
+    const quotedDiff = [
+      'diff --git "a/my file.ts" "b/my file.ts"',
+      '--- "a/my file.ts"',
+      '+++ "b/my file.ts"',
+      "@@ -1,1 +1,2 @@",
+      "+export const x = 1;",
+    ].join("\n");
+    expect(filterDiffByFile(quotedDiff, "my file.ts")).toContain(
+      "export const x = 1;",
+    );
+
+    const unauthRunner: GhRunner = {
+      runGhText: vi.fn(async (args: readonly string[]) => {
+        if (args[0] === "auth" && args[1] === "status") {
+          throw new GhRunnerError(
+            "AUTH_REQUIRED",
+            "You are not logged into any GitHub hosts.",
+            "Run gh auth login.",
+          );
+        }
+        throw new Error(`Unexpected gh call: ${args.join(" ")}`);
+      }),
+      runGhBuffer: vi.fn(),
+      runGitText: vi.fn(async (args: readonly string[]) => {
+        if (args[0] === "rev-parse") {
+          return { stdout: "/tmp/repo\n", stderr: "", exitCode: 0 };
+        }
+        if (args[0] === "branch") {
+          return { stdout: "main\n", stderr: "", exitCode: 0 };
+        }
+        return {
+          stdout: "https://github.com/acme/demo.git\n",
+          stderr: "",
+          exitCode: 0,
+        };
+      }),
+    };
+
+    const ctx = await getRepoContext(unauthRunner, {});
+    expect(ctx.authenticated).toBe(false);
+    expect((ctx.git as { branch: string }).branch).toBe("main");
+
+    const ghesRunGhText = vi.fn(async (args: readonly string[]) => {
+      if (args[0] === "pr" && args[1] === "view") {
+        return {
+          stdout: JSON.stringify({
+            number: 12,
+            url: "https://ghe.example.com/acme/demo/pull/12",
+            title: "GHES PR",
+            body: "",
+            state: "OPEN",
+            isDraft: false,
+            mergeable: "MERGEABLE",
+            mergeStateStatus: "CLEAN",
+            reviewDecision: null,
+            author: { login: "alice" },
+            baseRefName: "main",
+            headRefName: "feat/ghes",
+            additions: 1,
+            deletions: 0,
+            changedFiles: 1,
+            statusCheckRollup: [],
+            comments: [],
+            reviews: [],
+          }),
+          stderr: "",
+          exitCode: 0,
+        };
+      }
+      return {
+        stdout: JSON.stringify({
+          data: {
+            repository: {
+              pullRequest: {
+                reviewThreads: {
+                  pageInfo: { hasNextPage: false, endCursor: null },
+                  nodes: [],
+                },
+              },
+            },
+          },
+        }),
+        stderr: "",
+        exitCode: 0,
+      };
+    });
+
+    await inspectPr(
+      { runGhText: ghesRunGhText, runGhBuffer: vi.fn(), runGitText: vi.fn() },
+      { repo: "ghe.example.com/acme/demo", pr: "12" },
+    );
+    const gqlCallArgs = ghesRunGhText.mock.calls[1]?.[0];
+    expect(gqlCallArgs).toContain("--hostname");
+    expect(gqlCallArgs).toContain("ghe.example.com");
   });
 });

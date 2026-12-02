@@ -161,20 +161,38 @@ export async function getRepoContext(
   const git = await inspectGitWorkspace(runner, input.cwd);
   const effectiveCwd = git.rootDir ?? input.cwd;
 
-  const authRes = await runner.runGhText(["auth", "status"], {
-    cwd: effectiveCwd,
-  });
-  const authRaw = authRes.stderr || authRes.stdout;
-  const authSummary = authRaw
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0 && !line.toLowerCase().includes("token:"))
-    .slice(0, 12);
-  const accounts = parseAuthAccounts(authRaw);
+  let authenticated = true;
+  let authError: string | undefined;
+  let authSummary: string[] = [];
+  let accounts: AuthAccountSummary[] = [];
+  try {
+    const authRes = await runner.runGhText(["auth", "status"], {
+      cwd: effectiveCwd,
+    });
+    const authRaw = authRes.stderr || authRes.stdout;
+    authSummary = authRaw
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(
+        (line) => line.length > 0 && !line.toLowerCase().includes("token:"),
+      )
+      .slice(0, 12);
+    accounts = parseAuthAccounts(authRaw);
+  } catch (err) {
+    if (
+      err instanceof GhRunnerError &&
+      (err.code === "AUTH_REQUIRED" || err.code === "COMMAND_FAILED")
+    ) {
+      authenticated = false;
+      authError = err.message;
+    } else {
+      throw err;
+    }
+  }
 
   let repository: GhRepoView | null = null;
   let repositoryError: string | undefined;
-  if (input.repo || git.isGitRepo) {
+  if (authenticated && (input.repo || git.isGitRepo)) {
     const repoArgs = ["repo", "view"];
     if (input.repo && input.repo.trim().length > 0) {
       repoArgs.push(parseOwnerRepo(input.repo).nameWithOwner);
@@ -195,7 +213,7 @@ export async function getRepoContext(
 
   let currentBranchPr: GhPrSummary | null = null;
   let prStatusNote: string | undefined;
-  if (git.isGitRepo && !input.repo) {
+  if (authenticated && git.isGitRepo && !input.repo) {
     try {
       currentBranchPr = await runGhJson<GhPrSummary>(
         runner,
@@ -229,6 +247,8 @@ export async function getRepoContext(
   return {
     securityLevel: getSecurityLevel(),
     readOnlyMode: isReadOnlyMode(),
+    authenticated,
+    ...(authError ? { authError } : {}),
     hostname,
     accounts,
     git,

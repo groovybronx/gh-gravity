@@ -8,6 +8,7 @@ import {
   runGhJson,
 } from "../gh-runner.js";
 import {
+  appendHostnameFlag,
   appendRepoFlag,
   assertSafeCliArg,
   stripAnsi,
@@ -536,18 +537,19 @@ async function fetchRunJobs(
   owner: string,
   name: string,
   runId: number,
+  host?: string,
   cwd?: string,
 ): Promise<ActionJob[]> {
-  const payload = await runGhJson<JobsApiPage | JobsApiPage[]>(
-    runner,
-    [
-      "api",
-      `/repos/${owner}/${name}/actions/runs/${runId}/jobs`,
-      "--paginate",
-      "--slurp",
-    ],
-    { cwd },
-  );
+  const args = [
+    "api",
+    `/repos/${owner}/${name}/actions/runs/${runId}/jobs`,
+    "--paginate",
+    "--slurp",
+  ];
+  appendHostnameFlag(args, host);
+  const payload = await runGhJson<JobsApiPage | JobsApiPage[]>(runner, args, {
+    cwd,
+  });
   return flattenJobsPayload(payload);
 }
 
@@ -631,10 +633,14 @@ export async function runCiLogs(
     resolved.owner,
     resolved.name,
     input.runId,
+    resolved.host,
     input.cwd,
   );
   const failedJobs = jobs.filter(
-    (job) => job.conclusion === "failure" || job.conclusion === "timed_out",
+    (job) =>
+      job.conclusion === "failure" ||
+      job.conclusion === "timed_out" ||
+      job.conclusion === "startup_failure",
   );
 
   if (input.mode === "inspect_run") {
@@ -671,13 +677,12 @@ export async function runCiLogs(
 
   let zipRes;
   try {
-    zipRes = await runner.runGhBuffer(
-      [
-        "api",
-        `/repos/${resolved.owner}/${resolved.name}/actions/runs/${input.runId}/logs`,
-      ],
-      { cwd: input.cwd },
-    );
+    const logArgs = [
+      "api",
+      `/repos/${resolved.owner}/${resolved.name}/actions/runs/${input.runId}/logs`,
+    ];
+    appendHostnameFlag(logArgs, resolved.host);
+    zipRes = await runner.runGhBuffer(logArgs, { cwd: input.cwd });
   } catch (err) {
     if (err instanceof GhRunnerError && err.code === "NOT_FOUND") {
       throw new GhRunnerError(

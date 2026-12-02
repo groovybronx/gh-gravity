@@ -60,12 +60,19 @@ export function parseOwnerRepo(slug: string): {
 
 export function parseOwnerRepoFromUrl(
   url: string,
-): { owner: string; name: string } | null {
-  const match = /^https?:\/\/[^/]+\/([^/]+)\/([^/]+)(?:\/|$)/i.exec(url.trim());
-  if (!match || !match[1] || !match[2]) {
+): { host?: string; owner: string; name: string } | null {
+  const match = /^https?:\/\/([^/]+)\/([^/]+)\/([^/]+)(?:\/|$)/i.exec(
+    url.trim(),
+  );
+  if (!match || !match[1] || !match[2] || !match[3]) {
     return null;
   }
-  return { owner: match[1], name: match[2] };
+  const host = match[1].toLowerCase();
+  return {
+    ...(host !== "github.com" ? { host } : {}),
+    owner: match[2],
+    name: match[3],
+  };
 }
 
 export async function resolveRepo(
@@ -73,21 +80,13 @@ export async function resolveRepo(
   options: { repo?: string; cwd?: string },
 ): Promise<ResolvedRepo> {
   if (options.repo && options.repo.trim().length > 0) {
-    const parsed = parseOwnerRepo(options.repo);
-    return parsed;
+    return parseOwnerRepo(options.repo);
   }
 
-  const args = ["repo", "view"];
-  if (options.repo && options.repo.trim().length > 0) {
-    args.push(options.repo.trim());
-  }
-  args.push("--json", "nameWithOwner,url");
   const info = await runGhJson<{ nameWithOwner: string; url?: string }>(
     runner,
-    args,
-    {
-      cwd: options.cwd,
-    },
+    ["repo", "view", "--json", "nameWithOwner,url"],
+    { cwd: options.cwd },
   );
 
   const parsed = parseOwnerRepo(info.nameWithOwner);

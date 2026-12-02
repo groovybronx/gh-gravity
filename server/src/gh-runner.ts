@@ -42,6 +42,7 @@ export interface GhRunner {
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+const MAX_TIMEOUT_MS = 2_147_483_647;
 const DEFAULT_MAX_TEXT_BYTES = 10 * 1024 * 1024;
 const DEFAULT_MAX_BUFFER_BYTES = 50 * 1024 * 1024;
 
@@ -75,7 +76,7 @@ export function getDefaultTimeoutMs(): number {
   if (!Number.isFinite(parsed) || parsed < 1_000) {
     return DEFAULT_TIMEOUT_MS;
   }
-  return parsed;
+  return Math.min(parsed, MAX_TIMEOUT_MS);
 }
 
 export type SecurityLevel = "read_only" | "force_ask" | "ask" | "allow";
@@ -182,6 +183,7 @@ export function classifyCommandError(
     lower.includes("no pull requests found") ||
     lower.includes("could not resolve to a") ||
     lower.includes("http 404") ||
+    lower.includes("http 410") ||
     lower.includes("not found")
   ) {
     return new GhRunnerError(
@@ -366,6 +368,20 @@ function executeBinary(
         stderr: stderrText,
         exitCode,
       });
+    });
+
+    child.stdin.on("error", (err: NodeJS.ErrnoException) => {
+      // Ignore EPIPE / ERR_STREAM_DESTROYED when child exits before consuming stdin;
+      // the 'close' or 'error' event on child surfaces the actual failure.
+      if (err.code !== "EPIPE" && err.code !== "ERR_STREAM_DESTROYED") {
+        finishReject(
+          new GhRunnerError(
+            "COMMAND_FAILED",
+            `Failed to write stdin to '${binary}': ${err.message}`,
+            `Verify '${binary}' is installed and accepting input.`,
+          ),
+        );
+      }
     });
 
     if (options.stdin !== undefined) {

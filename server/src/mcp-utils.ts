@@ -114,3 +114,41 @@ export function appendRepoFlag(args: string[], repo?: string): string[] {
   }
   return args;
 }
+
+export function appendHostnameFlag(args: string[], host?: string): string[] {
+  const trimmed = host?.trim().toLowerCase();
+  if (trimmed && trimmed !== "github.com") {
+    args.push("--hostname", trimmed);
+  }
+  return args;
+}
+
+export function truncateText(
+  text: string,
+  maxChars: number,
+): { text: string; truncated: boolean } {
+  if (text.length <= maxChars) {
+    return { text, truncated: false };
+  }
+  return {
+    text: `${text.slice(0, maxChars)}\n... [truncated ${text.length - maxChars} chars]`,
+    truncated: true,
+  };
+}
+
+/**
+ * Slices a UTF-8 buffer to at most `maxBytes` without splitting a multi-byte character.
+ */
+export function sliceUtf8Safe(buf: Buffer, maxBytes: number): string {
+  if (buf.byteLength <= maxBytes) {
+    return buf.toString("utf8");
+  }
+  let end = maxBytes;
+  // Back up over any trailing UTF-8 continuation bytes (10xxxxxx), then check the lead byte.
+  let continuationCount = 0;
+  while (end > 0 && continuationCount < 3 && (buf[end]! & 0xc0) === 0x80) {
+    end -= 1;
+    continuationCount += 1;
+  }
+  return buf.subarray(0, end).toString("utf8");
+}

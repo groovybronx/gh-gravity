@@ -7,6 +7,7 @@ import {
   buildHeadlessEnv,
   classifyCommandError,
   createGhRunner,
+  getDefaultTimeoutMs,
   getSecurityLevel,
   GhRunnerError,
   isReadOnlyMode,
@@ -147,5 +148,35 @@ describe("gh-runner", () => {
     process.env.GHWF_SECURITY_LEVEL = "allow";
     process.env.GHWF_READ_ONLY = "true";
     expect(getSecurityLevel()).toBe("read_only");
+  });
+
+  it("handles stdin EPIPE cleanly when child exits immediately and clamps GHWF_TIMEOUT_MS", async () => {
+    const origTimeout = process.env.GHWF_TIMEOUT_MS;
+    process.env.GHWF_TIMEOUT_MS = "999999999999";
+    expect(getDefaultTimeoutMs()).toBe(2_147_483_647);
+    if (origTimeout === undefined) {
+      delete process.env.GHWF_TIMEOUT_MS;
+    } else {
+      process.env.GHWF_TIMEOUT_MS = origTimeout;
+    }
+
+    const dir = mkdtempSync(join(tmpdir(), "gh-gravity-epipe-"));
+    const fakeGh = join(dir, "gh");
+    writeFileSync(fakeGh, "#!/bin/sh\nexit 1\n", "utf8");
+    chmodSync(fakeGh, 0o755);
+
+    const origPath = process.env.PATH ?? "";
+    process.env.PATH = `${dir}:${origPath}`;
+    try {
+      const runner = createGhRunner();
+      await expect(
+        runner.runGhText(["pr", "create"], {
+          stdin: "X".repeat(256 * 1024),
+        }),
+      ).rejects.toMatchObject({ code: "COMMAND_FAILED" });
+    } finally {
+      process.env.PATH = origPath;
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

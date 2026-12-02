@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
 import { GhRunner, GhRunnerError, runGhJson } from "../gh-runner.js";
-import { withToolBoundary } from "../mcp-utils.js";
+import { appendHostnameFlag, withToolBoundary } from "../mcp-utils.js";
 import { resolveRepo } from "../repo-resolver.js";
 
 const SecurityAlertsInputSchema = z.object({
@@ -163,17 +163,16 @@ async function fetchScannerAlerts(
   spec: ScannerCategorySpec,
   state: AlertState,
   limit: number,
+  host?: string,
   cwd?: string,
 ): Promise<Record<string, unknown>> {
   const mappedState = spec.mapState(state);
   const endpoint = `/repos/${owner}/${name}/${spec.pathSegment}?state=${encodeURIComponent(mappedState)}&per_page=${limit}`;
+  const args = ["api", "-X", "GET", endpoint];
+  appendHostnameFlag(args, host);
 
   try {
-    const rawList = await runGhJson<RawAlertRecord[]>(
-      runner,
-      ["api", "-X", "GET", endpoint],
-      { cwd },
-    );
+    const rawList = await runGhJson<RawAlertRecord[]>(runner, args, { cwd });
     const items = Array.isArray(rawList)
       ? rawList.slice(0, limit).map(spec.project)
       : [];
@@ -230,6 +229,7 @@ export async function getSecurityAlerts(
         spec,
         state,
         limit,
+        resolved.host,
         input.cwd,
       ),
     ]),

@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
 import { GhRunner, GhRunnerError, runGhJson } from "../gh-runner.js";
-import { withToolBoundary } from "../mcp-utils.js";
+import { sliceUtf8Safe, withToolBoundary } from "../mcp-utils.js";
 
 const ApiReadonlyInputSchema = z.object({
   kind: z
@@ -47,24 +47,117 @@ const ApiReadonlyInputSchema = z.object({
     .describe("Maximum UTF-8 bytes returned in response."),
 });
 
-const MUTATION_PATTERN = /(^|[}\s;])mutation\b/i;
-const SUBSCRIPTION_PATTERN = /(^|[}\s;])subscription\b/i;
+export function stripGraphQlStringsAndComments(query: string): string {
+  let out = "";
+  let i = 0;
+  const len = query.length;
+
+  while (i < len) {
+    const ch = query[i]!;
+
+    if (ch === "#") {
+      out += " ";
+      i += 1;
+      while (i < len && query[i] !== "\n" && query[i] !== "\r") {
+        i += 1;
+      }
+      continue;
+    }
+
+    if (ch === '"' && query[i + 1] === '"' && query[i + 2] === '"') {
+      out += " ";
+      i += 3;
+      while (i < len) {
+        if (
+          query[i] === "\\" &&
+          query[i + 1] === '"' &&
+          query[i + 2] === '"' &&
+          query[i + 3] === '"'
+        ) {
+          i += 4;
+          continue;
+        }
+        if (query[i] === '"' && query[i + 1] === '"' && query[i + 2] === '"') {
+          i += 3;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      out += " ";
+      i += 1;
+      while (i < len) {
+        const c = query[i]!;
+        if (c === "\\") {
+          if (i + 1 < len && query[i + 1] !== "\n" && query[i + 1] !== "\r") {
+            i += 2;
+          } else {
+            i += 1;
+          }
+          continue;
+        }
+        if (c === '"') {
+          i += 1;
+          break;
+        }
+        if (c === "\n" || c === "\r") {
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+
+    out += ch;
+    i += 1;
+  }
+
+  return out;
+}
 
 export function assertReadOnlyGraphQl(query: string): void {
-  const withoutStringsAndComments = query
-    .replace(/#[^\n]*/g, " ")
-    .replace(/"""[\s\S]*?"""/g, '""')
-    .replace(/"(?:\\.|[^"\\])*"/g, '""');
+  // Strip block strings, single-line strings, and # comments in a linear O(n) pass
+  // without backtracking regexes (preventing ReDoS on unterminated `"""\a\a...` inputs).
+  const stripped = stripGraphQlStringsAndComments(query);
 
-  if (
-    MUTATION_PATTERN.test(withoutStringsAndComments) ||
-    SUBSCRIPTION_PATTERN.test(withoutStringsAndComments)
-  ) {
-    throw new GhRunnerError(
-      "READ_ONLY_BLOCKED",
-      "GraphQL mutations and subscriptions are blocked in ghwf_api_readonly.",
-      "Use ghwf_pr_review_action or ghwf_pr_write for supported mutations.",
-    );
+  let braceDepth = 0;
+  let parenDepth = 0;
+  for (let i = 0; i < stripped.length; i += 1) {
+    const ch = stripped[i]!;
+    if (ch === "{") {
+      braceDepth += 1;
+      continue;
+    }
+    if (ch === "}") {
+      braceDepth = Math.max(0, braceDepth - 1);
+      continue;
+    }
+    if (ch === "(") {
+      parenDepth += 1;
+      continue;
+    }
+    if (ch === ")") {
+      parenDepth = Math.max(0, parenDepth - 1);
+      continue;
+    }
+    if (braceDepth === 0 && parenDepth === 0 && /[A-Za-z_]/.test(ch)) {
+      let end = i + 1;
+      while (end < stripped.length && /[A-Za-z0-9_]/.test(stripped[end]!)) {
+        end += 1;
+      }
+      const word = stripped.slice(i, end).toLowerCase();
+      if (word === "mutation" || word === "subscription") {
+        throw new GhRunnerError(
+          "READ_ONLY_BLOCKED",
+          "GraphQL mutations and subscriptions are blocked in ghwf_api_readonly.",
+          "Use ghwf_pr_review_action or ghwf_pr_write for supported mutations.",
+        );
+      }
+      i = end - 1;
+    }
   }
 }
 
@@ -93,10 +186,10 @@ export function validateRestEndpoint(endpoint: string): string {
       "Pass a relative GitHub API path starting with '/'.",
     );
   }
-  if (!trimmed.startsWith("/")) {
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) {
     throw new GhRunnerError(
       "VALIDATION_ERROR",
-      "REST endpoint must be a root-relative GitHub API path starting with '/'.",
+      "REST endpoint must be a root-relative GitHub API path starting with a single '/'.",
       "Pass a relative GitHub API path such as '/repos/{owner}/{repo}/releases'.",
     );
   }
@@ -107,7 +200,7 @@ export function validateRestEndpoint(endpoint: string): string {
       "Pass a clean GitHub API endpoint path.",
     );
   }
-  if (trimmed.includes("..")) {
+  if (/(?:\.\.|%2e\.|\.%2e|%2e%2e)/i.test(trimmed)) {
     throw new GhRunnerError(
       "VALIDATION_ERROR",
       "Path traversal ('..') is not allowed in REST endpoints.",
@@ -139,9 +232,7 @@ export async function runReadonlyApi(
     const raw = res.stdout;
     const buf = Buffer.from(raw, "utf8");
     const truncated = buf.byteLength > input.maxBytes;
-    const sliced = truncated
-      ? buf.subarray(0, input.maxBytes).toString("utf8")
-      : raw;
+    const sliced = truncated ? sliceUtf8Safe(buf, input.maxBytes) : raw;
 
     return {
       kind: "rest",
@@ -191,7 +282,7 @@ export async function runReadonlyApi(
     ...(truncated
       ? {
           data: null,
-          preview: buf.subarray(0, input.maxBytes).toString("utf8"),
+          preview: sliceUtf8Safe(buf, input.maxBytes),
         }
       : { data }),
   };

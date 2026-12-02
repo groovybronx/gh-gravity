@@ -6,7 +6,12 @@ import {
   GhRunnerError,
   runGhJson,
 } from "../gh-runner.js";
-import { appendRepoFlag, withToolBoundary } from "../mcp-utils.js";
+import {
+  appendHostnameFlag,
+  appendRepoFlag,
+  truncateText,
+  withToolBoundary,
+} from "../mcp-utils.js";
 import { resolveRepo } from "../repo-resolver.js";
 
 const IssueSearchInputSchema = z.object({
@@ -215,19 +220,6 @@ query($owner: String!, $name: String!, $number: Int!, $commentsFirst: Int!) {
   }
 }`;
 
-function truncateText(
-  text: string,
-  maxChars: number,
-): { text: string; truncated: boolean } {
-  if (text.length <= maxChars) {
-    return { text, truncated: false };
-  }
-  return {
-    text: `${text.slice(0, maxChars)}\n... [truncated ${text.length - maxChars} chars]`,
-    truncated: true,
-  };
-}
-
 async function searchDiscussions(
   runner: GhRunner,
   input: z.input<typeof IssueSearchInputSchema>,
@@ -248,27 +240,25 @@ async function searchDiscussions(
         "Provide the positive integer discussion number.",
       );
     }
+    const viewArgs = [
+      "api",
+      "graphql",
+      "-f",
+      `query=${DISCUSSION_VIEW_QUERY}`,
+      "-f",
+      `owner=${resolved.owner}`,
+      "-f",
+      `name=${resolved.name}`,
+      "-F",
+      `number=${input.issueNumber}`,
+      "-F",
+      `commentsFirst=${Math.max(1, maxComments)}`,
+    ];
+    appendHostnameFlag(viewArgs, resolved.host);
     const res = await runGhJson<{
       data?: { repository?: { discussion?: DiscussionNode | null } | null };
       errors?: Array<{ message: string }>;
-    }>(
-      runner,
-      [
-        "api",
-        "graphql",
-        "-f",
-        `query=${DISCUSSION_VIEW_QUERY}`,
-        "-f",
-        `owner=${resolved.owner}`,
-        "-f",
-        `name=${resolved.name}`,
-        "-F",
-        `number=${input.issueNumber}`,
-        "-F",
-        `commentsFirst=${Math.max(1, maxComments)}`,
-      ],
-      { cwd: input.cwd },
-    );
+    }>(runner, viewArgs, { cwd: input.cwd });
     if (res.errors?.length) {
       throw new GhRunnerError(
         "COMMAND_FAILED",
@@ -348,6 +338,7 @@ async function searchDiscussions(
         "-F",
         `first=${limit}`,
       ];
+  appendHostnameFlag(gqlArgs, resolved.host);
 
   const res = await runGhJson<{
     data?: {
@@ -581,6 +572,21 @@ export async function writeIssue(
       issueNumber: input.issueNumber,
       output: res.stdout.trim() || "Issue reopened.",
     };
+  }
+
+  if (
+    input.title === undefined &&
+    input.body === undefined &&
+    !(input.addLabels && input.addLabels.length > 0) &&
+    !(input.removeLabels && input.removeLabels.length > 0) &&
+    !(input.addAssignees && input.addAssignees.length > 0) &&
+    !(input.removeAssignees && input.removeAssignees.length > 0)
+  ) {
+    throw new GhRunnerError(
+      "VALIDATION_ERROR",
+      "At least one field (title, body, labels, or assignees) is required for action='update'.",
+      "Provide one or more fields to update.",
+    );
   }
 
   const args = ["issue", "edit", String(input.issueNumber)];

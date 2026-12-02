@@ -7,11 +7,17 @@ import {
   runGhJson,
 } from "../gh-runner.js";
 import {
+  appendHostnameFlag,
   appendRepoFlag,
   assertSafeCliArg,
+  truncateText,
   withToolBoundary,
 } from "../mcp-utils.js";
-import { parseOwnerRepoFromUrl, resolveRepo } from "../repo-resolver.js";
+import {
+  parseOwnerRepo,
+  parseOwnerRepoFromUrl,
+  resolveRepo,
+} from "../repo-resolver.js";
 
 export const DEFAULT_DIFF_EXCLUDES: readonly string[] = [
   "package-lock.json",
@@ -413,6 +419,13 @@ export function filterDiffByFile(rawDiff: string, filePath: string): string {
   const sections = rawDiff.split(/(?=^diff --git )/m);
   const matched = sections.filter((section) => {
     const firstLine = section.split(/\r?\n/, 1)[0] ?? "";
+    const quotedMatch = /^diff --git "a\/(.+?)" "b\/(.+)"$/.exec(firstLine);
+    if (quotedMatch) {
+      return (
+        quotedMatch[1] === normalizedTarget ||
+        quotedMatch[2] === normalizedTarget
+      );
+    }
     const match = /^diff --git a\/(.+?) b\/(.+)$/.exec(firstLine);
     if (!match) {
       return false;
@@ -452,19 +465,6 @@ const MAX_PR_GENERAL_COMMENTS = 20;
 const MAX_PR_REVIEWS = 20;
 const MAX_DIFF_HUNK_LINES = 12;
 const MAX_DIFF_HUNK_CHARS = 800;
-
-function truncatePrText(
-  text: string,
-  maxChars: number,
-): { text: string; truncated: boolean } {
-  if (text.length <= maxChars) {
-    return { text, truncated: false };
-  }
-  return {
-    text: `${text.slice(0, maxChars)}\n... [truncated ${text.length - maxChars} chars]`,
-    truncated: true,
-  };
-}
 
 function compactDiffHunk(
   hunk: string,
@@ -578,16 +578,16 @@ export async function inspectPr(
     ];
     appendRepoFlag(args, input.repo);
     if (input.author?.trim()) {
-      args.push("--author", input.author.trim());
+      args.push("--author", assertSafeCliArg(input.author, "author"));
     }
     if (input.base?.trim()) {
-      args.push("--base", input.base.trim());
+      args.push("--base", assertSafeCliArg(input.base, "base"));
     }
     if (input.head?.trim()) {
-      args.push("--head", input.head.trim());
+      args.push("--head", assertSafeCliArg(input.head, "head"));
     }
     if (input.label?.trim()) {
-      args.push("--label", input.label.trim());
+      args.push("--label", assertSafeCliArg(input.label, "label"));
     }
     if (input.search?.trim()) {
       args.push("--search", input.search.trim());
@@ -643,8 +643,15 @@ export async function inspectPr(
   let cursor: string | null = null;
   let hasNextPage = true;
   let pages = 0;
+  let unresolvedCollected = 0;
 
-  while (hasNextPage && pages < 5 && allThreads.length < maxThreads * 2) {
+  while (
+    hasNextPage &&
+    pages < 5 &&
+    (unresolvedOnly
+      ? unresolvedCollected < maxThreads
+      : allThreads.length < maxThreads)
+  ) {
     pages += 1;
     const gqlArgs = [
       "api",
@@ -658,6 +665,7 @@ export async function inspectPr(
       "-F",
       `number=${prView.number}`,
     ];
+    appendHostnameFlag(gqlArgs, resolved.host);
     if (cursor) {
       gqlArgs.push("-f", `after=${cursor}`);
     }
@@ -678,6 +686,7 @@ export async function inspectPr(
       break;
     }
     allThreads.push(...connection.nodes);
+    unresolvedCollected += connection.nodes.filter((t) => !t.isResolved).length;
     hasNextPage = connection.pageInfo.hasNextPage;
     cursor = connection.pageInfo.endCursor;
   }
@@ -702,8 +711,11 @@ export async function inspectPr(
         diffSide: thread.diffSide,
         ...(hunk.diffHunk ? { diffHunk: hunk.diffHunk } : {}),
         ...(hunk.truncated ? { diffHunkTruncated: true } : {}),
+        ...(thread.comments.nodes.length >= 20
+          ? { commentsTruncated: true }
+          : {}),
         comments: thread.comments.nodes.map((c) => {
-          const body = truncatePrText(c.body ?? "", MAX_PR_COMMENT_CHARS);
+          const body = truncateText(c.body ?? "", MAX_PR_COMMENT_CHARS);
           return {
             id: c.id,
             author: c.author?.login ?? "unknown",
@@ -716,12 +728,12 @@ export async function inspectPr(
       };
     });
 
-  const prBody = truncatePrText(prView.body ?? "", MAX_PR_BODY_CHARS);
+  const prBody = truncateText(prView.body ?? "", MAX_PR_BODY_CHARS);
   const allGeneralComments = prView.comments ?? [];
   const generalComments = allGeneralComments
     .slice(-MAX_PR_GENERAL_COMMENTS)
     .map((c) => {
-      const body = truncatePrText(c.body ?? "", MAX_PR_COMMENT_CHARS);
+      const body = truncateText(c.body ?? "", MAX_PR_COMMENT_CHARS);
       return {
         author: c.author?.login ?? "unknown",
         body: body.text,
@@ -737,7 +749,7 @@ export async function inspectPr(
         (r) => r.state !== "COMMENTED" || (r.body && r.body.trim().length > 0),
       );
   const reviews = meaningfulReviews.slice(-MAX_PR_REVIEWS).map((r) => {
-    const body = truncatePrText(r.body ?? "", MAX_PR_COMMENT_CHARS);
+    const body = truncateText(r.body ?? "", MAX_PR_COMMENT_CHARS);
     return {
       author: r.author?.login ?? "unknown",
       state: r.state,
@@ -925,16 +937,18 @@ export async function executePrReviewAction(
       payload.start_side = side;
     }
 
+    const inlineApiArgs = [
+      "api",
+      "-X",
+      "POST",
+      `/repos/${resolved.owner}/${resolved.name}/pulls/${prRef.number}/comments`,
+      "--input",
+      "-",
+    ];
+    appendHostnameFlag(inlineApiArgs, resolved.host);
     const created = await runGhJson<Record<string, unknown>>(
       runner,
-      [
-        "api",
-        "-X",
-        "POST",
-        `/repos/${resolved.owner}/${resolved.name}/pulls/${prRef.number}/comments`,
-        "--input",
-        "-",
-      ],
+      inlineApiArgs,
       { cwd: input.cwd, stdin: JSON.stringify(payload) },
     );
 
@@ -965,6 +979,20 @@ export async function executePrReviewAction(
           comment { id url createdAt }
         }
       }`;
+    const explicitHost = input.repo
+      ? parseOwnerRepo(input.repo).host
+      : undefined;
+    const replyArgs = [
+      "api",
+      "graphql",
+      "-f",
+      `query=${mutation}`,
+      "-f",
+      `threadId=${input.threadId}`,
+      "-f",
+      `body=${input.body}`,
+    ];
+    appendHostnameFlag(replyArgs, explicitHost);
     const res = await runGhJson<{
       data?: {
         addPullRequestReviewThreadReply?: {
@@ -972,20 +1000,7 @@ export async function executePrReviewAction(
         };
       };
       errors?: Array<{ message: string }>;
-    }>(
-      runner,
-      [
-        "api",
-        "graphql",
-        "-f",
-        `query=${mutation}`,
-        "-f",
-        `threadId=${input.threadId}`,
-        "-f",
-        `body=${input.body}`,
-      ],
-      { cwd: input.cwd },
-    );
+    }>(runner, replyArgs, { cwd: input.cwd });
     if (res.errors?.length) {
       throw new GhRunnerError(
         "COMMAND_FAILED",
@@ -1020,21 +1035,22 @@ export async function executePrReviewAction(
           thread { id isResolved }
         }
       }`;
+    const explicitHost = input.repo
+      ? parseOwnerRepo(input.repo).host
+      : undefined;
+    const resolveArgs = [
+      "api",
+      "graphql",
+      "-f",
+      `query=${mutation}`,
+      "-f",
+      `threadId=${input.threadId}`,
+    ];
+    appendHostnameFlag(resolveArgs, explicitHost);
     const res = await runGhJson<{
       data?: Record<string, { thread?: { id: string; isResolved: boolean } }>;
       errors?: Array<{ message: string }>;
-    }>(
-      runner,
-      [
-        "api",
-        "graphql",
-        "-f",
-        `query=${mutation}`,
-        "-f",
-        `threadId=${input.threadId}`,
-      ],
-      { cwd: input.cwd },
-    );
+    }>(runner, resolveArgs, { cwd: input.cwd });
     if (res.errors?.length) {
       throw new GhRunnerError(
         "COMMAND_FAILED",
@@ -1223,6 +1239,20 @@ export async function writePullRequest(
       mergeMethod,
       output: res.stdout.trim() || "Pull request merged.",
     };
+  }
+
+  if (
+    input.title === undefined &&
+    input.base === undefined &&
+    input.body === undefined &&
+    !(input.addLabels && input.addLabels.length > 0) &&
+    !(input.removeLabels && input.removeLabels.length > 0)
+  ) {
+    throw new GhRunnerError(
+      "VALIDATION_ERROR",
+      "At least one field (title, base, body, or labels) is required for action='update'.",
+      "Provide one or more fields to update.",
+    );
   }
 
   const args = ["pr", "edit"];
