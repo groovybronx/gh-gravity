@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.0.1](https://github.com/groovybronx/gh-gravity/compare/gh-gravity-v1.0.0...gh-gravity-v1.0.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* **security:** harden PreToolUse guardrails, GHES routing, and foreground security model in README ([07d6845](https://github.com/groovybronx/gh-gravity/commit/07d68451cb60d741528721bb485b6f59aeb95a47))
+* **security:** harden PreToolUse guardrails, GHES routing, and foreground security model in README ([4c798bd](https://github.com/groovybronx/gh-gravity/commit/4c798bdc625c9cd5aa52864b67745e053a22ec8d))
+* **security:** replace GraphQL string/comment regex with O(n) lexer to eliminate ReDoS ([3c924f6](https://github.com/groovybronx/gh-gravity/commit/3c924f62e872a8b1e506cddb2d6364f10685d519))
+
 ## [1.0.0](https://github.com/groovybronx/gh-gravity/compare/gh-gravity-v0.3.2...gh-gravity-v1.0.0) (2026-12-01)
 
 
