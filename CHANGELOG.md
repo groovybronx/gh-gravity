@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.0](https://github.com/groovybronx/gh-gravity/compare/gh-gravity-v1.0.1...gh-gravity-v1.1.0) (2026-12-02)
+
+
+### Features
+
+* modularize PR tools and add ghwf_repo_explore MCP tool ([538a08e](https://github.com/groovybronx/gh-gravity/commit/538a08e5d4fba54ec08e9db1449e736ac3bd99c9))
+* **repo-explore:** add ghwf_repo_explore read-only MCP tool ([f8bc326](https://github.com/groovybronx/gh-gravity/commit/f8bc3265133710f0e5e6661563daf3a82bdc5175))
+
 ## [1.0.1](https://github.com/groovybronx/gh-gravity/compare/gh-gravity-v1.0.0...gh-gravity-v1.0.1) (2026-12-02)
 
 
